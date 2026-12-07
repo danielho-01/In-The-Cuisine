@@ -7,11 +7,9 @@ from fastapi import (
 )
 from sqlalchemy.orm import Session
 
-from app.core.security import hash_password
 from app.database import get_db
 from app.models.user import User
 from app.schemas.user import (
-    UserCreate,
     UserUpdate,
     UserResponse,
 )
@@ -20,41 +18,6 @@ router = APIRouter(
     prefix="/users",
     tags=["Users"],
 )
-
-@router.post(
-    "/",
-    response_model=UserResponse,
-    status_code=201,
-)
-def create_user(
-    data: UserCreate,
-    db: Session = Depends(get_db),
-):
-    existing_user = (
-        db.query(User)
-        .filter(User.email == data.email)
-        .first()
-    )
-
-    if existing_user:
-        raise HTTPException(
-            status_code=400,
-            detail="Email already exists",
-        )
-
-    user = User(
-        name=data.name,
-        email=data.email,
-        hashed_password=hash_password(
-            data.password
-        ),
-    )
-
-    db.add(user)
-    db.commit()
-    db.refresh(user)
-
-    return user
 
 
 @router.get(
