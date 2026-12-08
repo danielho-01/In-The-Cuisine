@@ -8,8 +8,8 @@ from sqlalchemy import engine_from_config, pool
 
 from app.database import Base
 
-# Import all models here
-from app.models.user import User
+# Import all models from app.models.__init__.py
+import app.models
 
 load_dotenv()
 
