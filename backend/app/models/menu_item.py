@@ -14,6 +14,8 @@ from sqlalchemy.orm import (
 )
 
 from app.database import Base
+from app.models.menu_item_dietary_requirement import MenuItemDietaryRequirement
+
 
 
 class MenuItem(Base):
@@ -69,3 +71,9 @@ class MenuItem(Base):
         "Restaurant",
         back_populates="menu_items",
     )
+
+    dietary_requirements = relationship(
+    "DietaryRequirement",
+    secondary="menu_item_dietary_requirements",
+    back_populates="menu_items",
+)

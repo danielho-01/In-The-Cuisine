@@ -10,10 +10,12 @@ from sqlalchemy.orm import Session
 from app.database import get_db
 from app.models.menu_item import MenuItem
 from app.models.restaurant import Restaurant
+from app.models.dietary_requirement import DietaryRequirement
 from app.schemas.menu_item import (
     MenuItemCreate,
     MenuItemResponse,
     MenuItemUpdate,
+    MenuItemDietaryRequirementsUpdate,
 )
 
 router = APIRouter(
@@ -124,6 +126,60 @@ def update_menu_item(
 
     for field, value in update_data.items():
         setattr(menu_item, field, value)
+
+    db.commit()
+    db.refresh(menu_item)
+
+    return menu_item
+
+
+@router.put(
+    "/{menu_item_id}/dietary-requirements",
+    response_model=MenuItemResponse,
+)
+def update_menu_item_dietary_requirements(
+    menu_item_id: int,
+    payload: MenuItemDietaryRequirementsUpdate,
+    db: Session = Depends(get_db),
+):
+    menu_item = (
+        db.query(MenuItem)
+        .filter(
+            MenuItem.id == menu_item_id,
+            MenuItem.deleted_at.is_(None),
+        )
+        .first()
+    )
+
+    if not menu_item:
+        raise HTTPException(
+            status_code=404,
+            detail="Menu item not found",
+        )
+
+    requested_ids = set(
+        payload.dietary_requirement_ids
+    )
+
+    dietary_requirements = (
+        db.query(DietaryRequirement)
+        .filter(
+            DietaryRequirement.id.in_(
+                requested_ids
+            )
+        )
+        .all()
+    )
+
+    if len(dietary_requirements) != len(
+        requested_ids
+    ):
+        raise HTTPException(
+            status_code=404,
+            detail="One or more dietary requirements not found",
+        )
+
+    menu_item.dietary_requirements = dietary_requirements
 
     db.commit()
     db.refresh(menu_item)

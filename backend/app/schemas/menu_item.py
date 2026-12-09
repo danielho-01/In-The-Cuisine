@@ -28,3 +28,9 @@ class MenuItemResponse(MenuItemBase):
 
     class Config:
         from_attributes = True
+
+
+class MenuItemDietaryRequirementsUpdate(
+    BaseModel,
+):
+    dietary_requirement_ids: list[int]
