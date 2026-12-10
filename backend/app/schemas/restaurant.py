@@ -8,6 +8,7 @@ class RestaurantCreate(BaseModel):
     description: str | None = None
     address: str
     phone_number: str
+    cuisine_type: str
 
 
 class RestaurantUpdate(BaseModel):
@@ -15,6 +16,7 @@ class RestaurantUpdate(BaseModel):
     description: str | None = None
     address: str | None = None
     phone_number: str | None = None
+    cuisine_type: str | None = None
 
 
 class RestaurantResponse(BaseModel):
@@ -23,6 +25,7 @@ class RestaurantResponse(BaseModel):
     description: str | None
     address: str
     phone_number: str
+    cuisine_type: str
     created_at: datetime
 
     model_config = {

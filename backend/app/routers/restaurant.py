@@ -1,3 +1,8 @@
+from datetime import (
+    UTC,
+    datetime,
+)
+
 from fastapi import (
     APIRouter,
     Depends,
@@ -19,6 +24,28 @@ router = APIRouter(
 )
 
 
+def get_restaurant_or_404(
+    restaurant_id: int,
+    db: Session,
+) -> Restaurant:
+    restaurant = (
+        db.query(Restaurant)
+        .filter(
+            Restaurant.id == restaurant_id,
+            Restaurant.deleted_at.is_(None),
+        )
+        .first()
+    )
+
+    if not restaurant:
+        raise HTTPException(
+            status_code=404,
+            detail="Restaurant not found",
+        )
+
+    return restaurant
+
+
 @router.post(
     "/",
     response_model=RestaurantResponse,
@@ -29,10 +56,7 @@ def create_restaurant(
     db: Session = Depends(get_db),
 ):
     restaurant = Restaurant(
-        name=data.name,
-        description=data.description,
-        address=data.address,
-        phone_number=data.phone_number,
+        **data.model_dump()
     )
 
     db.add(restaurant)
@@ -51,6 +75,9 @@ def get_restaurants(
 ):
     return (
         db.query(Restaurant)
+        .filter(
+            Restaurant.deleted_at.is_(None)
+        )
         .all()
     )
 
@@ -63,21 +90,10 @@ def get_restaurant(
     restaurant_id: int,
     db: Session = Depends(get_db),
 ):
-    restaurant = (
-        db.query(Restaurant)
-        .filter(
-            Restaurant.id == restaurant_id
-        )
-        .first()
+    return get_restaurant_or_404(
+        restaurant_id,
+        db,
     )
-
-    if not restaurant:
-        raise HTTPException(
-            status_code=404,
-            detail="Restaurant not found",
-        )
-
-    return restaurant
 
 
 @router.put(
@@ -89,22 +105,13 @@ def update_restaurant(
     data: RestaurantUpdate,
     db: Session = Depends(get_db),
 ):
-    restaurant = (
-        db.query(Restaurant)
-        .filter(
-            Restaurant.id == restaurant_id
-        )
-        .first()
+    restaurant = get_restaurant_or_404(
+        restaurant_id,
+        db,
     )
 
-    if not restaurant:
-        raise HTTPException(
-            status_code=404,
-            detail="Restaurant not found",
-        )
-
     update_data = data.model_dump(
-        exclude_unset=True
+        exclude_unset=True,
     )
 
     for field, value in update_data.items():
@@ -120,9 +127,6 @@ def update_restaurant(
     return restaurant
 
 
-from datetime import datetime
-
-
 @router.delete(
     "/{restaurant_id}",
 )
@@ -130,26 +134,17 @@ def delete_restaurant(
     restaurant_id: int,
     db: Session = Depends(get_db),
 ):
-    restaurant = (
-        db.query(Restaurant)
-        .filter(
-            Restaurant.id == restaurant_id
-        )
-        .first()
+    restaurant = get_restaurant_or_404(
+        restaurant_id,
+        db,
     )
 
-    if not restaurant:
-        raise HTTPException(
-            status_code=404,
-            detail="Restaurant not found",
-        )
-
-    restaurant.deleted_at = datetime.utcnow()
+    restaurant.deleted_at = datetime.now(
+        UTC,
+    )
 
     db.commit()
 
     return {
-        "message": "Restaurant deleted"
+        "message": "Restaurant deleted",
     }
-
-
