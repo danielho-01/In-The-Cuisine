@@ -41,6 +41,11 @@ class MenuItem(Base):
         nullable=True,
     )
 
+    food_type: Mapped[str] = mapped_column(
+    String(100),
+    nullable=False,
+    )
+
     price: Mapped[float] = mapped_column(
         Numeric(10, 2),
         nullable=False,

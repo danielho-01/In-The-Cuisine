@@ -23,6 +23,27 @@ router = APIRouter(
     tags=["Menu Items"],
 )
 
+def get_menu_item_or_404(
+    menu_item_id: int,
+    db: Session,
+) -> MenuItem:
+    menu_item = (
+        db.query(MenuItem)
+        .filter(
+            MenuItem.id == menu_item_id,
+            MenuItem.deleted_at.is_(None),
+        )
+        .first()
+    )
+
+    if not menu_item:
+        raise HTTPException(
+            status_code=404,
+            detail="Menu item not found",
+        )
+
+    return menu_item
+
 
 @router.post(
     "/",
@@ -86,14 +107,10 @@ def get_menu_item(
         )
         .first()
     )
-
-    if not menu_item:
-        raise HTTPException(
-            status_code=404,
-            detail="Menu item not found",
-        )
-
-    return menu_item
+    return get_menu_item_or_404(
+        menu_item_id,
+        db,
+    )
 
 
 @router.put(
@@ -105,20 +122,10 @@ def update_menu_item(
     payload: MenuItemUpdate,
     db: Session = Depends(get_db),
 ):
-    menu_item = (
-        db.query(MenuItem)
-        .filter(
-            MenuItem.id == menu_item_id,
-            MenuItem.deleted_at.is_(None),
-        )
-        .first()
+    menu_item = get_menu_item_or_404(
+        menu_item_id,
+        db,
     )
-
-    if not menu_item:
-        raise HTTPException(
-            status_code=404,
-            detail="Menu item not found",
-        )
 
     update_data = payload.model_dump(
         exclude_unset=True,
@@ -142,20 +149,10 @@ def update_menu_item_dietary_requirements(
     payload: MenuItemDietaryRequirementsUpdate,
     db: Session = Depends(get_db),
 ):
-    menu_item = (
-        db.query(MenuItem)
-        .filter(
-            MenuItem.id == menu_item_id,
-            MenuItem.deleted_at.is_(None),
-        )
-        .first()
+    menu_item = get_menu_item_or_404(
+        menu_item_id,
+        db,
     )
-
-    if not menu_item:
-        raise HTTPException(
-            status_code=404,
-            detail="Menu item not found",
-        )
 
     requested_ids = set(
         payload.dietary_requirement_ids
@@ -195,13 +192,9 @@ def delete_menu_item(
     menu_item_id: int,
     db: Session = Depends(get_db),
 ):
-    menu_item = (
-        db.query(MenuItem)
-        .filter(
-            MenuItem.id == menu_item_id,
-            MenuItem.deleted_at.is_(None),
-        )
-        .first()
+    menu_item = get_menu_item_or_404(
+        menu_item_id,
+        db,
     )
 
     if not menu_item:

@@ -5,6 +5,7 @@ from pydantic import BaseModel
 class MenuItemBase(BaseModel):
     name: str
     description: str | None = None
+    food_type: str
     price: Decimal
     image_url: str | None = None
     is_available: bool = True
@@ -17,6 +18,7 @@ class MenuItemCreate(MenuItemBase):
 class MenuItemUpdate(BaseModel):
     name: str | None = None
     description: str | None = None
+    food_type: str | None = None
     price: Decimal | None = None
     image_url: str | None = None
     is_available: bool | None = None
