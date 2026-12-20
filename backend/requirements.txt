@@ -1,0 +1,9 @@
+fastapi
+uvicorn
+alembic
+sqlalchemy
+psycopg2-binary
+dotenv
+pydantic
+tzdata
+passlib[bcrypt]
