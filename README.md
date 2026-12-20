@@ -18,7 +18,7 @@ Authentication, payment and order events must be tested before any production us
 * Maintain sessions using securely managed access and refresh tokens.
 * Log out and revoke the active refresh session.
 * View and update the customer's name, phone and saved delivery address.
-* Reuse backend `get\_current\_user` and frontend `api.ts` in protected features.
+* Reuse backend `get_current_user` and frontend `api.ts` in protected features.
 
 ### Epic 2: Restaurant discovery and cart
 
@@ -35,7 +35,7 @@ Authentication, payment and order events must be tested before any production us
 * Show an order review, including the cart, fees and total.
 * Prefill saved delivery details and permit order-specific overrides.
 * Revalidate availability, quantities and prices on the backend.
-* Create orders and reliably publish an `order\_placed` event to Kafka.
+* Create orders and reliably publish an `order_placed` event to Kafka.
 * Simulate payment through a consumer with one initial attempt and up to three retries; route exhausted failures to a dead-letter topic.
 * Confirm orders **only after successful mock payment**.
 * Simulate status progression: **Placed → Paid → Preparing → Out for delivery → Delivered**. Advance after payment at 30-second intervals and save notifications for status changes.
@@ -102,14 +102,14 @@ From `backend/`, activate your virtual environment, install dependencies using t
 
 ```bash
 python -m venv .venv
+
 # Windows PowerShell: .venv\Scripts\Activate.ps1
 # macOS/Linux: source .venv/bin/activate
+
 pip install -r requirements.txt
 alembic upgrade head
 uvicorn app.main:app --reload
 ```
-
-> These commands assume `backend/requirements.txt`, `backend/alembic.ini` and `backend/app/main.py` exist. Adjust for the repository's actual entry point and dependency manager.
 
 ### Frontend
 
@@ -124,12 +124,12 @@ Use the local URL printed by Vite. If your frontend resides in a different folde
 
 ### Environment variables
 
-Create your local configuration from the repository's environment template when one is available. Example variable names (adapt to the actual settings module):
+Create your local configuration from the repository's environment template when one is available. Example variable names:
 
 ```dotenv
-# Backend only: example names, not real credentials
+# Backend only:
 DATABASE_URL=postgresql+psycopg://USER:PASSWORD@localhost:5432in_the_cuisine
-JWT_SECRET_KEY=REPLACE_WITH_A_SECURE_RANDOM_VALUE
+JWT_SECRET_KEY=SECRET_KEY
 # Add Redis, Kafka and Google provider settings when their integrations are built.
 ```
 
@@ -192,5 +192,4 @@ Open an issue or use the project backlog to describe a feature or bug. Keep chan
 
 ## Licence
 
-No licence has been specified. Add a `LICENSE` file before claiming that the repository is open source or defining reuse permissions.
-
+The GNU General Public License is a free, copyleft license for software and other kinds of works.
