@@ -1,80 +1,194 @@
-# In-The-Cuisine
+# In The Cuisine 🍽️
 
-A delivery app project made for ITC python November batch
+**In The Cuisine** is a food-delivery application for discovering local restaurants, browsing menus, building a cart and following a simulated order from checkout to delivery.
 
-## 1. Overview
+This repository is being developed as a full-stack learning project with a **React + TypeScript frontend**, a **FastAPI backend**, **PostgreSQL** for persistent data, and **Kafka** for the planned event-driven checkout workflow.
 
-The workspace covers an end-to-end food delivery web application built with React (frontend), FastAPI (backend), PostgreSQL / Alembic (database & migrations), and Apache Kafka (asynchronous event handling for orders, payments, and delivery status progression).
+> \\\*\\\*Project status:\\\*\\\* In development. The features below describe the agreed product scope, \\\*\\\*not a claim that every feature is implemented\\\*\\\*. Authentication, payment and order events must be tested before any production use.
 
-## 2. Epic Breakdown
+## Product scope
 
-### Epic 1: Sign Up, Login, and Profile
+### Epic 1: Account access and profile management
 
-**Objective**: Enable customer account creation, dual authentication (email/password & Google OAuth), session persistence with JWT tokens, account security, and profile management.
+* Register with full name, email, UK phone number and password.
+* Sign in with email/password or Google.
+* Rate-limit password login attempts.
+* Maintain sessions using securely managed access and refresh tokens.
+* Log out and revoke the active refresh session.
+* View and update the customer's name, phone and saved delivery address.
+* Reuse backend `get\\\_current\\\_user` and frontend `api.ts` in protected features.
 
-**Dependencies**: Independent; Epic 2 and Epic 3 depend on this authentication and profile foundation.
+### Epic 2: Restaurant discovery and cart
 
-| Work Item Key & Summary                                                                                                     | Type  | Focus / Acceptance Criteria                                                                                                       |
-| --------------------------------------------------------------------------------------------------------------------------- | ----- | --------------------------------------------------------------------------------------------------------------------------------- |
-| SCRUM-58: Create users table with Alembic migrationTo Do — Create users table with Alembic migration                        | Story | Alembic database migration script creating users table with unique email, hashed password, name, phone, Google ID, and timestamp. |
-| SCRUM-18: Customer signs up with emailTo Do — Customer signs up with email                                                  | Story | Form validation (UK phone 07..., strong password), duplicate email detection, returns 201 without password.                       |
-| SCRUM-24: Customer logs in with email and passwordTo Do — Customer logs in with email and password                          | Story | Credential validation, generic failure messages, rate-limiting (5 failed tries/min).                                              |
-| SCRUM-26: Customer logs in with GoogleTo Do — Customer logs in with Google                                                  | Story | Google OAuth 2.0 integration, backend token verification, automatic account linking for existing emails.                          |
-| SCRUM-27: Customer stays logged in and can log outTo Do — Customer stays logged in and can log out                          | Story | Short-lived access tokens (15m), refresh tokens (7d), quiet token rotation, server-side revocation on logout.                     |
-| SCRUM-30: Every page knows which customer is logged inTo Do — Every page knows which customer is logged in                  | Story | Global auth state management (get_current_user), protecting private routes (Cart, Orders, Profile).                               |
-| SCRUM-35: Customer views and edits their profileTo Do — Customer views and edits their profile                              | Story | View/edit customer full name, phone number, and delivery address (email is immutable login key).                                  |
-| SCRUM-39: Customer returns to the same page after logging inTo Do — Customer returns to the same page after logging in      | Story | Preserve redirect destination after login/signup (e.g., returning to Cart with pre-selected item).                                |
-| SCRUM-50: Customer resets a forgotten password with an email codeTo Do — Customer resets forgotten password with email code | Story | Password recovery using a 6-digit one-time code (10m expiry, Mailpit test runner, hashed in DB).                                  |
-| SCRUM-45: Protect the login and API from misuse (rate limit, CORS, CSRF)To Do — Protect login and API from misuse           | Story | Security hardening: Rate limiting (login 5/min, signup 3/min), CORS headers, CSRF token validation, HSTS, X-Content-Type-Options. |
-| SCRUM-41: Set up Docker Compose and Jenkins pipelineTo Do — Set up Docker Compose and Jenkins pipeline                      | Story | Single-command local environment (docker compose up --build), automated CI/CD pipeline (pytest, build, OWASP check).              |
-| SCRUM-28: Store payment detailsTo Do — Store payment details                                                                | Story | Customer payment method storage for faster future checkout.                                                                       |
-| SCRUM-34: Delete my accountTo Do — Delete my account                                                                        | Story | Account deletion and customer data purge / anonymization.                                                                         |
-| SCRUM-51: View order historyTo Do — View order history                                                                      | Story | Customer dashboard displaying historical placed orders.                                                                           |
+* Browse restaurants and food menus.
+* Search restaurants or dishes.
+* Filter by cuisine, food category and dietary preferences.
+* Add items, change quantities, remove items and add item-specific notes.
+* Keep the cart limited to **one restaurant**; confirm before replacing an existing cart.
+* Browse and build a cart as a guest, then sign in at checkout without losing the cart.
 
-### Epic 2: Restaurants and Menus
+### Epic 3: Checkout and order tracking
 
-**Objective**: Enable customer discovery of local restaurants and dishes, including categorical and dietary filtering, ratings, menu displays, and item details.
+* Require authentication at checkout.
+* Show an order review, including the cart, fees and total.
+* Prefill saved delivery details and permit order-specific overrides.
+* Revalidate availability, quantities and prices on the backend.
+* Create orders and reliably publish an `order\\\_placed` event to Kafka.
+* Simulate payment through a consumer with one initial attempt and up to three retries; route exhausted failures to a dead-letter topic.
+* Confirm orders **only after successful mock payment**.
+* Simulate status progression: **Placed → Paid → Preparing → Out for delivery → Delivered**. Advance after payment at 30-second intervals and save notifications for status changes.
 
-| Work Item Key & Summary                                                                                  | Type  | Focus / Acceptance Criteria                                                            |
-| -------------------------------------------------------------------------------------------------------- | ----- | -------------------------------------------------------------------------------------- |
-| SCRUM-19: Create databaseTo Do — Create database                                                         | Task  | Core relational schema for Customer, Restaurant, Food menus, and Dietary requirements. |
-| SCRUM-25: Enter location to see available restaurantsTo Do — Enter location to see available restaurants | Story | Location-based discovery of active restaurants and delivery radiuses.                  |
-| SCRUM-42: Search by restaurant nameTo Do — Search by restaurant name                                     | Story | Free-text search functionality for restaurant discovery.                               |
-| SCRUM-44: See current open restaurantsTo Do — See current open restaurants                               | Story | Real-time opening/closing hour status indicators for restaurants.                      |
-| SCRUM-31: Sort restaurants by user ratingsTo Do — Sort restaurants by user ratings                       | Story | Ranking and sorting algorithms based on user reviews/ratings.                          |
-| SCRUM-23: Filter by dietary requirementsTo Do — Filter by dietary requirements                           | Story | Dietary filters (e.g., Vegetarian, Vegan, Halal).                                      |
-| SCRUM-43: Display Food CategoriesTo Do — Display Food Categories                                         | Task  | Structured menu categorization (Starters, Mains, Desserts, Drinks, etc.).              |
-| SCRUM-32: Display Food Menu ItemsTo Do — Display Food Menu Items                                         | Task  | Restaurant menu listing view.                                                          |
-| SCRUM-38: Display Food ImagesTo Do — Display Food Images                                                 | Task  | Image rendering support for individual menu offerings.                                 |
-| SCRUM-40: Display Food PricesTo Do — Display Food Prices                                                 | Task  | Clear item pricing and currency formatting across menu listings.                       |
-| SCRUM-54: Show Food Availability & Search Food ItemsTo Do — Show Food Availability & Search Food Items   | Task  | Real-time stock/availability flags and search by dish name.                            |
-| SCRUM-55: Filter Food ItemsTo Do — Filter Food Items                                                     | Task  | Multi-facet filtering on dishes (dietary requirements, cuisine types).                 |
-| SCRUM-56: Display Food RatingsTo Do — Display Food Ratings                                               | Task  | Customer ratings and review badges on specific dishes.                                 |
-| SCRUM-57: Display popular food itemsTo Do — Display popular food items                                   | Task  | "Trending / Frequently Ordered" section for menu recommendations.                      |
+**Not in scope:** real payments, restaurant fulfilment, courier dispatch and live GPS tracking.
 
-### Epic 3: Checkout
+## Agreed architectural rules
 
-**Objective**: Manage cart lifecycle, single-restaurant cart constraints, address/phone pre-fill, mock payment execution, and event-driven order processing via Kafka.
+1. **Guest cart:** Browsing and cart management do not require login. Checkout does.
+2. **Filters:** Use **OR within a filter group** and **AND across different groups**. Example: `(Italian OR Indian) AND (Vegan OR Vegetarian) AND Pizza`.
+3. **Cart ownership:** Epic 2 owns item additions, removals, notes, quantities and the one-restaurant rule. Epic 3 only reviews the cart and creates an order.
+4. **Payment confirmation:** Creating an order is not successful payment. Show the green confirmation banner only when the backend reports `Paid`.
+5. **Reliable events:** Use a transactional outbox or equivalent reliable publication mechanism and idempotent Kafka consumers to avoid duplicate effects.
 
-**Dependencies**: Depends on Epic 1 (login check, profile delivery info) and Epic 2 (menu items and seed data).
+## Technology stack
 
-| Work Item Key & Summary                                                                                          | Type  | Focus / Acceptance Criteria                                                                                                                        |
-| ---------------------------------------------------------------------------------------------------------------- | ----- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
-| SCRUM-22: Customer adds dishes to the cartTo Do — Customer adds dishes to the cart                               | Story | Add/remove items, quantity adjustments, single-restaurant enforcement (returns 409 Conflict if crossing restaurants), DB-backed cart (cart_items). |
-| SCRUM-46: Add duplicate items to cartTo Do — Add duplicate items to cart                                         | Story | Ability to add multiple quantities of the same item seamlessly.                                                                                    |
-| SCRUM-47: Cart Total updatedTo Do — Cart Total updated                                                           | Story | Real-time calculation of item subtotals, taxes, and cart total upon change.                                                                        |
-| SCRUM-36: Add a different location to be delivered toTo Do — Add a different location to be delivered to         | Story | Ability to override profile address with an alternate delivery address at checkout.                                                                |
-| SCRUM-48: Payment confirmationTo Do — Payment confirmation                                                       | Story | Visual and programmatic confirmation once payment succeeds.                                                                                        |
-| SCRUM-49: Order StatusTo Do — Order Status                                                                       | Story | Live order status tracking across stages: Placed → Paid → Preparing → Out for delivery → Delivered.                                                |
-| SCRUM-52: Cancel and refundTo Do — Cancel and refund                                                             | Story | Order cancellation and refund flow if delivery window exceeds thresholds.                                                                          |
-| SCRUM-53: Notifications - on-screen, email, SMS, whatsappTo Do — Notifications (on-screen, email, SMS, whatsapp) | Story | Multi-channel customer notifications triggered at each order lifecycle milestone.                                                                  |
+|Layer|Technology|Purpose|
+|-|-|-|
+|Frontend|React, TypeScript, CSS|User interface and client-side validation|
+|Backend|Python, FastAPI, Pydantic|API endpoints, validation and authorisation|
+|Persistence|PostgreSQL, SQLAlchemy, Alembic|Data storage and schema migrations|
+|Event streaming|Apache Kafka|Order, payment and simulated status events|
+|Supporting infrastructure|Redis (planned for login rate limiting)|Shared login-attempt counters|
 
-## 3. Key Architecture & Technical Patterns
+## Repository organisation
 
-1. Asynchronous Architecture: Kafka handles order orchestration. Placing an order emits order_placed, consumed by a payment worker (with 3 retries and dead-letter queue) and a status progression worker (simulating delivery transitions every 30s).
+The target structure is shown below. **The exact paths may differ until the repository has been fully organised.**
 
-2. Authentication & Session: Stateless JWT access tokens (15 minutes) paired with stateful refresh tokens (7 days) stored in the database for instant revocation.
+```text
+In-The-Cuisine/
+├── frontend/
+│   └── src/
+│       ├── components/       # Reusable UI
+│       ├── pages/            # Homepage, login, menus, checkout, profile
+│       ├── hooks/            # Reusable state and behaviour
+│       ├── context/          # Authentication state
+│       ├── services/         # API client and typed requests
+│       └── types/            # Shared frontend types
+├── backend/
+│   ├── app/
+│   │   ├── models/           # SQLAlchemy models
+│   │   ├── schemas/          # Pydantic request/response schemas
+│   │   ├── routers/          # FastAPI endpoints
+│   │   ├── core/             # Configuration and security
+│   │   └── dependencies/     # get\\\_current\\\_user and shared dependencies
+│   ├── alembic/              # Database migrations
+│   └── tests/                # Backend tests
+└── README.md
+```
 
-3. Database & Migrations: Version-controlled database schema using Alembic (alembic upgrade head executed on container startup).
+## Getting started (local development)
 
-4. Single-Restaurant Cart Enforcement: Enforced both on frontend and API layer (409 Conflict) to ensure orders do not bridge multiple food vendors
+### Prerequisites
+
+* Python and a compatible virtual environment
+* Node.js and npm
+* PostgreSQL
+* Kafka and Redis when developing the corresponding features
+* Environment configuration for the database and FastAPI; Google OAuth credentials only when testing Google sign-in
+
+### Backend
+
+From `backend/`, activate your virtual environment, install dependencies using the dependency file maintained by the project, configure your local environment, then apply migrations and start FastAPI. For a backend using `requirements.txt`, the typical commands are:
+
+```bash
+python -m venv .venv
+# Windows PowerShell: .venv\\\\Scripts\\\\Activate.ps1
+# macOS/Linux: source .venv/bin/activate
+pip install -r requirements.txt
+alembic upgrade head
+uvicorn app.main:app --reload
+```
+
+> These commands assume `backend/requirements.txt`, `backend/alembic.ini` and `backend/app/main.py` exist. Adjust for the repository's actual entry point and dependency manager.
+
+### Frontend
+
+From `frontend/` (for a Vite-based React application):
+
+```bash
+npm install
+npm run dev
+```
+
+Use the local URL printed by Vite. If your frontend resides in a different folder, run the commands there.
+
+### Environment variables
+
+Create your local configuration from the repository's environment template when one is available. Example variable names (adapt to the actual settings module):
+
+```dotenv
+# Backend only: example names, not real credentials
+DATABASE\\\_URL=postgresql+psycopg://USER:PASSWORD@localhost:5432/in\\\_the\\\_cuisine
+JWT\\\_SECRET\\\_KEY=REPLACE\\\_WITH\\\_A\\\_SECURE\\\_RANDOM\\\_VALUE
+# Add Redis, Kafka and Google provider settings when their integrations are built.
+```
+
+Never commit secrets, `.env` files with credentials, access tokens or refresh tokens. Keep server secrets on the backend. A browser-exposed Vite variable is **not** a secret.
+
+## Proposed API boundaries
+
+These are **target contracts**, not guaranteed existing endpoints:
+
+|Method|Path|Responsibility|
+|-|-|-|
+|POST|`/auth/register`|Create customer account|
+|POST|`/auth/login`|Authenticate customer|
+|POST|`/auth/refresh`|Renew a session|
+|POST|`/auth/logout`|End current session|
+|GET|`/users/me`|Retrieve own profile|
+|PATCH|`/users/me`|Update own profile|
+|GET|`/restaurants`|List restaurants|
+|GET|`/restaurants/{id}/menu-items`|Retrieve menu items|
+|POST|`/orders`|Validate cart and create order|
+|GET|`/orders`|Retrieve customer's orders|
+
+## Security and data handling
+
+* Validate registration and profile inputs in both React and FastAPI; **the backend is authoritative**.
+* Hash passwords using a modern password hashing algorithm.
+* Validate authentication and ownership on the server using `get\\\_current\\\_user`.
+* Use secure refresh-token storage, expiry, rotation and revocation; protect cookie-based mutation endpoints against CSRF.
+* Use generic login failure responses and consistent rate limiting.
+* Recalculate order totals server-side and never trust browser-supplied prices.
+* Keep mock payments clearly separate from any real payment provider.
+* Make consumer and notification processing safe to repeat.
+
+## Development workflow
+
+1. Choose a ticket from the relevant epic.
+2. Implement the backend contract and/or frontend component.
+3. Add automated tests and validation/error cases.
+4. Run available linters, type checks and builds.
+5. Review access control and failure handling before merging.
+
+### Definition of done
+
+* \[ ] Requirements and acceptance criteria are met.
+* \[ ] Functional and error cases are tested.
+* \[ ] Backend authorisation is enforced where appropriate.
+* \[ ] No secrets are committed.
+* \[ ] Existing behaviour remains intact.
+* \[ ] API contract and documentation are updated.
+
+## Roadmap
+
+* **Epic 1:** User model → registration → login → rate limiting → refresh/logout → Google login → profile management → integration tests.
+* **Epic 2:** Restaurant listings → search and filtering → single-restaurant guest cart → item notes → integration with checkout authentication.
+* **Epic 3:** Checkout validation → order creation/outbox → Kafka mock payment and retries → tracking consumer → notifications and order history.
+
+## Contributing
+
+Open an issue or use the project backlog to describe a feature or bug. Keep changes focused, document assumptions, include tests where appropriate and reference the related epic/story in pull requests.
+
+## Licence
+
+No licence has been specified. Add a `LICENSE` file before claiming that the repository is open source or defining reuse permissions.
+
