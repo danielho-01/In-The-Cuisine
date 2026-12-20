@@ -4,7 +4,9 @@
 
 This repository is being developed as a full-stack learning project with a **React + TypeScript frontend**, a **FastAPI backend**, **PostgreSQL** for persistent data, and **Kafka** for the planned event-driven checkout workflow.
 
-> \\\*\\\*Project status:\\\*\\\* In development. The features below describe the agreed product scope, \\\*\\\*not a claim that every feature is implemented\\\*\\\*. Authentication, payment and order events must be tested before any production use.
+> <u>Project status: In development.</u>
+> The features below describe the agreed product scope, not a claim that every feature is implemented.
+> Authentication, payment and order events must be tested before any production use.
 
 ## Product scope
 
