@@ -2,6 +2,12 @@ from fastapi import (
     APIRouter,
     Depends,
     HTTPException,
+    status,
+)
+
+from sqlalchemy.exc import (
+    IntegrityError,
+    SQLAlchemyError,
 )
 from sqlalchemy.orm import Session
 
@@ -28,35 +34,55 @@ router = APIRouter(
 @router.post(
     "/register",
     response_model=UserResponse,
-    status_code=201,
+    status_code=status.HTTP_201_CREATED,
 )
 def register(
     data: RegisterRequest,
     db: Session = Depends(get_db),
 ):
+    email = str(data.email).strip().lower()
+
     existing_user = (
         db.query(User)
-        .filter(User.email == data.email)
+        .filter(User.email == email)
         .first()
     )
 
     if existing_user:
         raise HTTPException(
-            status_code=400,
+            status_code=status.HTTP_409_CONFLICT,
             detail="Email already registered",
         )
 
     user = User(
         name=data.name,
-        email=data.email,
+        email=email,
         hashed_password=hash_password(
             data.password
         ),
         role=UserRole.CUSTOMER,
     )
 
-    db.add(user)
-    db.commit()
+    try:
+        db.add(user)
+        db.commit()
+
+    except IntegrityError:
+        db.rollback()
+
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Registration conflicts with existing data",
+        )
+
+    except SQLAlchemyError:
+        db.rollback()
+
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Unable to register user",
+        )
+
     db.refresh(user)
 
     return user
@@ -67,18 +93,20 @@ def login(
     data: LoginRequest,
     db: Session = Depends(get_db),
 ):
+    email = str(data.email).strip().lower()
+
     user = (
         db.query(User)
         .filter(
-            User.email == data.email,
+            User.email == email,
             User.deleted_at.is_(None),
         )
         .first()
     )
 
-    if not user:
+    if not user or not user.hashed_password:
         raise HTTPException(
-            status_code=401,
+            status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid credentials",
         )
 
@@ -87,7 +115,7 @@ def login(
         user.hashed_password,
     ):
         raise HTTPException(
-            status_code=401,
+            status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid credentials",
         )
 
