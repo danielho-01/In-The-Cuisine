@@ -15,12 +15,14 @@ from app.core.roles import UserRole
 from app.core.security import (
     hash_password,
     verify_password,
+    create_access_token,
 )
 from app.database import get_db
 from app.models.user import User
 from app.schemas.auth import (
     RegisterRequest,
     LoginRequest,
+    LoginResponse,
 )
 from app.schemas.user import UserResponse
 
@@ -88,7 +90,10 @@ def register(
     return user
 
 
-@router.post("/login")
+@router.post(
+    "/login",
+    response_model=LoginResponse,
+)
 def login(
     data: LoginRequest,
     db: Session = Depends(get_db),
@@ -118,13 +123,13 @@ def login(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid credentials",
         )
+    
+    access_token = create_access_token(user.id)
 
     return {
-        "message": "Login successful",
-        "user": {
-            "id": user.id,
-            "name": user.name,
-            "email": user.email,
-            "role": user.role,
-        },
+    "message": "Login successful",
+    "access_token": access_token,
+    "token_type": "bearer",
+    "user": user,
     }
+    
