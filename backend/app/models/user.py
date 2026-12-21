@@ -9,6 +9,7 @@ from sqlalchemy import (
 from sqlalchemy.orm import (
     Mapped,
     mapped_column,
+    relationship,
 )
 
 from app.core.roles import UserRole
@@ -34,9 +35,9 @@ class User(Base):
         index=True,
     )
 
-    hashed_password: Mapped[str] = mapped_column(
+    hashed_password: Mapped[str | None] = mapped_column(
         String(255),
-        nullable=False,
+        nullable=True,
     )
 
     role: Mapped[int] = mapped_column(
@@ -54,4 +55,10 @@ class User(Base):
     deleted_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True),
         nullable=True,
+    )
+
+    authentications = relationship(
+        "UserAuthentication",
+        back_populates="user",
+        cascade="all, delete-orphan",
     )
