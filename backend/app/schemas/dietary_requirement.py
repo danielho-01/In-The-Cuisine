@@ -1,4 +1,7 @@
-from pydantic import BaseModel
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+)
 
 
 class DietaryRequirementBase(BaseModel):
@@ -22,5 +25,6 @@ class DietaryRequirementResponse(
 ):
     id: int
 
-    class Config:
-        from_attributes = True
+    model_config = ConfigDict(
+        from_attributes=True,
+    )
