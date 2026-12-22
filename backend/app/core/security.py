@@ -1,5 +1,7 @@
 import os
 
+from pathlib import Path
+
 from datetime import (
     datetime,
     timedelta,
@@ -8,7 +10,15 @@ from datetime import (
 
 import jwt
 
+from dotenv import load_dotenv
+
 from passlib.context import CryptContext
+
+
+# Load environment variables
+BASE_DIR = Path(__file__).resolve().parents[2]
+
+load_dotenv(BASE_DIR / ".env")
 
 
 # Password hashing
