@@ -76,6 +76,7 @@ def test_user():
     return SimpleNamespace(
         id=1,
         name="Test Customer",
+        phone_number="+442083661177",
         email="customer@example.com",
         hashed_password=hash_password(
             "CorrectPassword123!"
@@ -262,14 +263,19 @@ def test_duplicate_registration_returns_409(
     test_user,
 ):
 
-    mock_user_query(mock_db, test_user)
+    mock_user_query(
+        mock_db, 
+        test_user
+    )
 
     response = client.post(
         "/auth/register",
         json={
             "name": "Another Customer",
             "email": "customer@example.com",
-            "password": "Password123!",
+            "phone_number": "+442083661177",
+            "password": "SecurePassword123!",
+            "confirm_password": "SecurePassword123!",
         },
     )
 

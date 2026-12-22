@@ -38,7 +38,9 @@ def register_user(
         json={
             "name": "Test Customer",
             "email": email,
+            "phone_number": "+442083661177",
             "password": TEST_PASSWORD,
+            "confirm_password": TEST_PASSWORD,
         },
     )
 
