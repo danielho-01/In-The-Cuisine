@@ -21,7 +21,7 @@ from app.core.security import (
 from app.database import get_db
 from app.models.user import User
 from app.schemas.auth import (
-    RegisterRequest,
+    UserRegister,
     LoginRequest,
     LoginResponse,
 )
@@ -40,7 +40,7 @@ router = APIRouter(
     status_code=status.HTTP_201_CREATED,
 )
 def register(
-    data: RegisterRequest,
+    data: UserRegister,
     db: Session = Depends(get_db),
 ):
     email = str(data.email).strip().lower()
@@ -60,6 +60,7 @@ def register(
     user = User(
         name=data.name,
         email=email,
+        phone_number=data.phone_number,
         hashed_password=hash_password(
             data.password
         ),
