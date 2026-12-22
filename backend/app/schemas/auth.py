@@ -1,7 +1,8 @@
 from pydantic import (
-    BaseModel, 
+    BaseModel,
     EmailStr,
 )
+from app.schemas.user import UserResponse
 
 
 class RegisterRequest(BaseModel):
@@ -13,3 +14,10 @@ class RegisterRequest(BaseModel):
 class LoginRequest(BaseModel):
     email: EmailStr
     password: str
+
+
+class LoginResponse(BaseModel):
+    message: str
+    access_token: str
+    token_type: str
+    user: UserResponse

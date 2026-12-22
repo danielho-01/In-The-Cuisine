@@ -1,5 +1,9 @@
 from decimal import Decimal
-from pydantic import BaseModel
+
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+)
 
 
 class MenuItemBase(BaseModel):
@@ -28,8 +32,9 @@ class MenuItemResponse(MenuItemBase):
     id: int
     restaurant_id: int
 
-    class Config:
-        from_attributes = True
+    model_config = ConfigDict(
+        from_attributes=True,
+    )
 
 
 class MenuItemDietaryRequirementsUpdate(

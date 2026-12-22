@@ -2,6 +2,7 @@ from datetime import datetime
 
 from sqlalchemy import (
     String,
+    Index,
     Integer,
     DateTime,
     func,
@@ -10,6 +11,9 @@ from sqlalchemy.orm import (
     Mapped,
     mapped_column,
     relationship,
+)
+from sqlalchemy_utils import (
+    EmailType,
 )
 
 from app.core.roles import UserRole
@@ -29,10 +33,8 @@ class User(Base):
     )
 
     email: Mapped[str] = mapped_column(
-        String(255),
-        unique=True,
+        EmailType(255),
         nullable=False,
-        index=True,
     )
 
     hashed_password: Mapped[str | None] = mapped_column(
@@ -62,3 +64,5 @@ class User(Base):
         back_populates="user",
         cascade="all, delete-orphan",
     )
+
+Index("uq_users_email_lower", func.lower(User.email), unique=True)
