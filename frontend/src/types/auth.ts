@@ -3,7 +3,7 @@ export interface RegisterRequest {
   email: string;
   ukPhoneNumber: string;
   password: string;
-  passwordConfirmation: string;
+  confirmPassword: string;
 }
 
 export interface User {

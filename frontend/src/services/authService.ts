@@ -1,6 +1,6 @@
-import { RegisterRequest, AuthResponse } from '../types/auth';
+import type { RegisterRequest, AuthResponse } from '../types/auth';
 
-const API_BASE_URL = process.env.REACT_APP_API_URL || '/api';
+const API_BASE_URL = import.meta.env.VITE_API_URL || '/api';
 
 export const authService = {
   async register(data: RegisterRequest): Promise<AuthResponse> {

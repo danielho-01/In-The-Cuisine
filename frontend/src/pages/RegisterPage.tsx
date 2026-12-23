@@ -1,7 +1,7 @@
 import React, { useState, FormEvent } from 'react';
 import { InputField } from '../components/forms/InputField';
 import { authService } from '../services/authService';
-import { RegisterRequest } from '../types/auth';
+import type { RegisterRequest } from '../types/auth';
 
 const UK_PHONE_REGEX = /^(?:(?:\+44\s?|0)(?:7\d{3}\s?\d{6}|[1-9]\d{2,4}\s?\d{3,6}))$/;
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -12,7 +12,7 @@ export const RegisterPage: React.FC = () => {
     email: '',
     ukPhoneNumber: '',
     password: '',
-    passwordConfirmation: '',
+    confirmPassword: '',
   });
 
   const [errors, setErrors] = useState<Record<string, string>>({});
@@ -53,8 +53,8 @@ export const RegisterPage: React.FC = () => {
       newErrors.password = 'Password must be at least 8 characters long.';
     }
 
-    if (formData.password !== formData.passwordConfirmation) {
-      newErrors.passwordConfirmation = 'Passwords do not match.';
+    if (formData.password !== formData.confirmPassword) {
+      newErrors.confirmPassword = 'Passwords do not match.';
     }
 
     setErrors(newErrors);
@@ -161,11 +161,11 @@ export const RegisterPage: React.FC = () => {
 
         <InputField
           label="Confirm Password"
-          id="passwordConfirmation"
+          id="confirmPassword"
           type="password"
-          value={formData.passwordConfirmation}
+          value={formData.confirmPassword}
           onChange={handleChange}
-          error={errors.passwordConfirmation}
+          error={errors.confirmPassword}
           requiredIndicator
           placeholder="••••••••"
           disabled={isLoading}
