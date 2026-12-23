@@ -93,14 +93,69 @@ export const authService = {
         }
       );
 
-    } finally {
-      // Always clear local authentication data.
-      localStorage.removeItem(
-        'access_token'
+        return {
+          success: false,
+          message:
+            'Too many login attempts. Please try again later.',
+        };
+      }
+
+      // -----------------------------------
+      // HTTP 401: Invalid credentials
+      // -----------------------------------
+
+      if (response.status === 401) {
+        return {
+          success: false,
+          message: 'Invalid email or password.',
+        };
+      }
+
+      // -----------------------------------
+      // Other API errors
+      // -----------------------------------
+
+      if (!response.ok) {
+        return {
+          success: false,
+          message: getErrorMessage(
+            body,
+            'Login failed. Please try again.'
+          ),
+        };
+      }
+
+      // -----------------------------------
+      // Successful login validation & storage
+      // -----------------------------------
+
+      const loginData = result as LoginResponse;
+
+      if (
+        !loginData ||
+        typeof loginData.access_token !== 'string' ||
+        !loginData.access_token ||
+        loginData.token_type !== 'bearer' ||
+        !loginData.user ||
+        typeof loginData.user.id !== 'number' ||
+        typeof loginData.user.email !== 'string'
+      ) {
+        return {
+          success: false,
+          message: 'Invalid login response from server.',
+        };
+      }
+
+      // Save access token
+      localStorage.setItem(
+        'access_token',
+        loginData.access_token
       );
 
-      localStorage.removeItem(
-        'user'
+      // Save user information
+      localStorage.setItem(
+        'user',
+        JSON.stringify(loginData.user)
       );
     }
   },

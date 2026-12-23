@@ -1,5 +1,6 @@
 import os
-
+import secrets
+import hashlib
 from pathlib import Path
 
 from datetime import (
@@ -32,6 +33,7 @@ pwd_context = CryptContext(
 SECRET_KEY = os.environ["JWT_SECRET_KEY"]
 ALGORITHM = "HS256"
 ACCESS_TOKEN_EXPIRE_MINUTES = 30
+REFRESH_TOKEN_EXPIRE_DAYS = 7
 
 
 def hash_password(password: str) -> str:
@@ -69,3 +71,13 @@ def create_access_token(
         SECRET_KEY,
         algorithm=ALGORITHM,
     )
+
+def generate_refresh_token() -> tuple[str, str]:
+    """Generates a raw random token for the cookie and its SHA-256 hash for database/Redis storage."""
+    raw_token = secrets.token_urlsafe(64)
+    token_hash = hashlib.sha256(raw_token.encode()).hexdigest()
+    return raw_token, token_hash
+
+
+def hash_token(raw_token: str) -> str:
+    return hashlib.sha256(raw_token.encode()).hexdigest()
