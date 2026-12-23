@@ -6,7 +6,7 @@ import type { RegisterRequest } from '../types/auth';
 const UK_PHONE_REGEX = /^(?:(?:\+44\s?|0)(?:7\d{3}\s?\d{6}|[1-9]\d{2,4}\s?\d{3,6}))$/;
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
-export const RegisterPage: React.FC = () => {
+export default function RegisterPage() {
   const [formData, setFormData] = useState<RegisterRequest>({
     name: '',
     email: '',

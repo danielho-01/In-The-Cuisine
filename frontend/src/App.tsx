@@ -1,12 +1,17 @@
-import { RegisterPage } from './pages/RegisterPage';
+import { BrowserRouter, Routes, Route, Navigate } from "react-router-dom";
+import LoginPage from "./pages/LoginPage";
+import RegisterPage from "./pages/RegisterPage";
 
-function App() {
+export default function App() {
   return (
-    <div style={{ padding: '20px', background: 'lightblue' }}>
-      <h1>Debug View: App is working!</h1>
-      <RegisterPage />
-    </div>
+    <BrowserRouter>
+      <Routes>
+        {/* Redirect root URL to the login page */}
+        <Route path="/" element={<Navigate to="/login" replace />} />
+        
+        <Route path="/login" element={<LoginPage />} />
+        <Route path="/register" element={<RegisterPage />} />
+      </Routes>
+    </BrowserRouter>
   );
 }
-
-export default App;
