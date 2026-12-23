@@ -1,9 +1,23 @@
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
-import { RegisterPage } from '../pages/RegisterPage';
-import { authService } from '../services/authService';
-import { vi, describe, it, expect, beforeEach } from 'vitest';
+import {
+  describe,
+  it,
+  expect,
+  vi,
+  beforeEach,
+} from 'vitest';
 
-vi.mock('../services/authService', () => ({
+import {
+  render,
+  screen,
+  fireEvent,
+  waitFor,
+} from '@testing-library/react';
+
+import RegisterPage from '../RegisterPage';
+
+import { authService } from '../../services/authService';
+
+vi.mock('../../services/authService', () => ({
   authService: {
     register: vi.fn(),
   },
@@ -40,11 +54,11 @@ describe('RegisterPage', () => {
     vi.mocked(authService.register).mockResolvedValueOnce({
       success: true,
       data: {
-        id: '1',
+        id: 1,
         name: 'John Doe',
         email: 'john@example.com',
         phone_number: '+447123456789',
-        createdAt: '2026-01-01',
+        created_at: '2026-01-01T00:00:00Z',
       },
     });
 
