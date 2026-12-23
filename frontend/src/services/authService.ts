@@ -6,6 +6,9 @@ import type {
   User,
 } from '../types/auth';
 
+import { apiClient } from './api';
+
+
 const API_BASE_URL =
   import.meta.env.VITE_API_BASE_URL ||
   'http://localhost:8000';
@@ -149,6 +152,7 @@ export const authService = {
           headers: {
             'Content-Type': 'application/json',
           },
+          credentials: 'include',
           body: JSON.stringify(credentials),
         }
       );
@@ -256,5 +260,19 @@ export const authService = {
           'Network error. Please check your connection and try again.',
       };
     }
+  },
+
+  // ---------------------------------------
+  // Get Current User Profile
+  // ---------------------------------------
+
+  async getCurrentUser(): Promise<User> {
+    const response = await apiClient('/auth/me');
+
+    if (!response.ok) {
+      throw new Error('Unable to retrieve current user');
+    }
+
+    return response.json() as Promise<User>;
   },
 };
