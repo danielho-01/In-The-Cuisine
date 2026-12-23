@@ -1,3 +1,7 @@
+// -----------------------------------------
+// Registration
+// -----------------------------------------
+
 export interface RegisterRequest {
   name: string;
   email: string;
@@ -6,17 +10,44 @@ export interface RegisterRequest {
   confirm_password: string;
 }
 
-export interface User {
-  id: string;
-  name: string;
+// -----------------------------------------
+// Login
+// -----------------------------------------
+
+export interface LoginRequest {
   email: string;
-  phone_number: string;
-  createdAt: string;
+  password: string;
 }
 
-export interface AuthResponse {
+// -----------------------------------------
+// User
+// -----------------------------------------
+
+export interface User {
+  id: number;
+  name: string;
+  email: string;
+  phone_number?: string | null;
+  created_at: string;
+}
+
+// -----------------------------------------
+// Login Response
+// -----------------------------------------
+
+export interface LoginResponse {
+  access_token: string;
+  token_type: string;
+  user: User;
+}
+
+// -----------------------------------------
+// Standard Frontend Response
+// -----------------------------------------
+
+export interface AuthResponse<T = User> {
   success: boolean;
-  data?: User;
+  data?: T;
   message?: string;
   errors?: Record<string, string>;
 }

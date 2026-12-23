@@ -1,5 +1,6 @@
 import React, { useState } from "react";
 import { useNavigate, Link } from "react-router-dom";
+import { authService } from "../services/authService";
 
 export default function LoginPage() {
   const navigate = useNavigate();
@@ -44,8 +45,16 @@ export default function LoginPage() {
     setIsSubmitting(true);
 
     try {
-      // API integration will be wired here in the next tasks
-      console.log("Submitting login for:", email);
+      // Call the authentication service
+      const result = await authService.login({ email, password });
+
+      if (!result.success) {
+        setErrors({ general: result.message || "Invalid email or password." });
+        return;
+      }
+
+      // Successful login -> Redirect to dashboard
+      navigate("/dashboard");
     } catch (err) {
       setErrors({ general: "An unexpected error occurred. Please try again." });
     } finally {
