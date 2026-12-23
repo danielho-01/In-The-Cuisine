@@ -1,16 +1,16 @@
 export interface RegisterRequest {
-  fullName: string;
+  name: string;
   email: string;
-  ukPhoneNumber: string;
+  phone_number: string;
   password: string;
-  confirmPassword: string;
+  confirm_password: string;
 }
 
 export interface User {
   id: string;
-  fullName: string;
+  name: string;
   email: string;
-  ukPhoneNumber: string;
+  phone_number: string;
   createdAt: string;
 }
 

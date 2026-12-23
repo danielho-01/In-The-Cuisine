@@ -8,11 +8,11 @@ const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 export const RegisterPage: React.FC = () => {
   const [formData, setFormData] = useState<RegisterRequest>({
-    fullName: '',
+    name: '',
     email: '',
-    ukPhoneNumber: '',
+    phone_number: '',
     password: '',
-    confirmPassword: '',
+    confirm_password: '',
   });
 
   const [errors, setErrors] = useState<Record<string, string>>({});
@@ -31,8 +31,10 @@ export const RegisterPage: React.FC = () => {
   const validate = (): boolean => {
     const newErrors: Record<string, string> = {};
 
-    if (!formData.fullName.trim()) {
-      newErrors.fullName = 'Full name is required.';
+    if (!formData.name.trim()) {
+      newErrors.name = 'Name must contain at least 2 characters.';
+    } else if (formData.name.trim().length < 2) {
+      newErrors.name = 'Name must contain at least 2 characters.';
     }
 
     if (!formData.email.trim()) {
@@ -41,20 +43,34 @@ export const RegisterPage: React.FC = () => {
       newErrors.email = 'Please enter a valid email address.';
     }
 
-    if (!formData.ukPhoneNumber.trim()) {
-      newErrors.ukPhoneNumber = 'UK phone number is required.';
-    } else if (!UK_PHONE_REGEX.test(formData.ukPhoneNumber)) {
-      newErrors.ukPhoneNumber = 'Please enter a valid UK phone number (e.g., 07123456789 or +447123456789).';
+    if (!formData.phone_number.trim()) {
+      newErrors.phone_number = 'UK phone number is required.';
+    } else if (!UK_PHONE_REGEX.test(formData.phone_number)) {
+      newErrors.phone_number = 'Please enter a valid UK phone number (e.g., 07123456789 or +447123456789).';
     }
 
     if (!formData.password) {
       newErrors.password = 'Password is required.';
-    } else if (formData.password.length < 8) {
-      newErrors.password = 'Password must be at least 8 characters long.';
+    } else {
+      if (formData.password.length < 12) {
+        newErrors.password = 'Password must contain at least 12 characters.';
+      }
+      if (!/[A-Z]/.test(formData.password)) {
+        newErrors.password = 'Password must contain an uppercase letter.';
+      }
+      if (!/[a-z]/.test(formData.password)) {
+        newErrors.password = 'Password must contain a lowercase letter.';
+      }
+      if (!/\d/.test(formData.password)) {
+        newErrors.password = 'Password must contain a number.';
+      }
+      if (!/[^A-Za-z0-9]/.test(formData.password)) {
+        newErrors.password = 'Password must contain a special character.';
+      }
     }
 
-    if (formData.password !== formData.confirmPassword) {
-      newErrors.confirmPassword = 'Passwords do not match.';
+    if (formData.password !== formData.confirm_password) {
+      newErrors.confirm_password = 'Passwords do not match.';
     }
 
     setErrors(newErrors);
@@ -101,7 +117,7 @@ export const RegisterPage: React.FC = () => {
   }
 
   return (
-    <div className="max-w-md mx-auto mt-12 p-6 bg-white rounded-lg shadow-md">
+    <div className="max-w-md mx-auto mt-12 p-6 bg-white rounded-lg shadow-md text-left">
       <h2 className="text-2xl font-bold text-gray-800 mb-6 text-center">Create Your Account</h2>
 
       {apiError && (
@@ -113,11 +129,11 @@ export const RegisterPage: React.FC = () => {
       <form onSubmit={handleSubmit} noValidate>
         <InputField
           label="Full Name"
-          id="fullName"
+          id="name"
           type="text"
-          value={formData.fullName}
+          value={formData.name}
           onChange={handleChange}
-          error={errors.fullName}
+          error={errors.name}
           requiredIndicator
           placeholder="John Doe"
           disabled={isLoading}
@@ -137,11 +153,11 @@ export const RegisterPage: React.FC = () => {
 
         <InputField
           label="UK Phone Number"
-          id="ukPhoneNumber"
+          id="phone_number"
           type="tel"
-          value={formData.ukPhoneNumber}
+          value={formData.phone_number}
           onChange={handleChange}
-          error={errors.ukPhoneNumber}
+          error={errors.phone_number}
           requiredIndicator
           placeholder="07123 456789 or +447123456789"
           disabled={isLoading}
@@ -155,26 +171,26 @@ export const RegisterPage: React.FC = () => {
           onChange={handleChange}
           error={errors.password}
           requiredIndicator
-          placeholder="••••••••"
+          placeholder="••••••••••••"
           disabled={isLoading}
         />
 
         <InputField
           label="Confirm Password"
-          id="confirmPassword"
+          id="confirm_password"
           type="password"
-          value={formData.confirmPassword}
+          value={formData.confirm_password}
           onChange={handleChange}
-          error={errors.confirmPassword}
+          error={errors.confirm_password}
           requiredIndicator
-          placeholder="••••••••"
+          placeholder="••••••••••••"
           disabled={isLoading}
         />
 
         <button
           type="submit"
           disabled={isLoading}
-          className={`w-full py-2 px-4 border border-transparent rounded-md shadow-sm text-white font-medium bg-blue-600 hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-blue-500 ${
+          className={`w-full mt-4 py-2 px-4 border border-transparent rounded-md shadow-sm text-white font-medium bg-blue-600 hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-blue-500 ${
             isLoading ? 'opacity-50 cursor-not-allowed' : ''
           }`}
         >
