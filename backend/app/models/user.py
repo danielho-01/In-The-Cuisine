@@ -32,6 +32,11 @@ class User(Base):
         nullable=False,
     )
 
+    phone_number: Mapped[str] = mapped_column(
+        String(20),
+        nullable=True,
+    )
+
     email: Mapped[str] = mapped_column(
         EmailType(255),
         nullable=False,

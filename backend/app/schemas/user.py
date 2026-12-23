@@ -16,6 +16,7 @@ class UserUpdate(BaseModel):
 class UserResponse(BaseModel):
     id: int
     name: str
+    phone_number: str | None
     email: EmailStr
     role: int
     created_at: datetime
