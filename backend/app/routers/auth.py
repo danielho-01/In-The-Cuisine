@@ -3,6 +3,7 @@ from fastapi import (
     Depends,
     HTTPException,
     status,
+    Request,
 )
 
 from sqlalchemy.exc import (
@@ -12,6 +13,7 @@ from sqlalchemy.exc import (
 from sqlalchemy.orm import Session
 
 from app.core.roles import UserRole
+from app.core.rate_limit import check_rate_limit
 from app.core.dependencies import get_current_user
 from app.core.security import (
     hash_password,
@@ -98,10 +100,13 @@ def register(
 )
 def login(
     data: LoginRequest,
+    request: Request,
     db: Session = Depends(get_db),
 ):
     email = str(data.email).strip().lower()
 
+    check_rate_limit(request, identifier=email)
+    
     user = (
         db.query(User)
         .filter(
@@ -116,7 +121,7 @@ def login(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid credentials",
         )
-
+    
     if not verify_password(
         data.password,
         user.hashed_password,
