@@ -217,7 +217,7 @@ export const authService = {
       }
 
       // -----------------------------------
-      // Successful login
+      // Successful login validation & storage
       // -----------------------------------
 
       const loginData = result as LoginResponse;
@@ -225,7 +225,11 @@ export const authService = {
       if (
         !loginData ||
         typeof loginData.access_token !== 'string' ||
-        !loginData.user
+        !loginData.access_token ||
+        loginData.token_type !== 'bearer' ||
+        !loginData.user ||
+        typeof loginData.user.id !== 'number' ||
+        typeof loginData.user.email !== 'string'
       ) {
         return {
           success: false,
@@ -233,12 +237,13 @@ export const authService = {
         };
       }
 
-      // Preserve existing token storage behavior.
+      // Save access token
       localStorage.setItem(
         'access_token',
         loginData.access_token
       );
 
+      // Save user information
       localStorage.setItem(
         'user',
         JSON.stringify(loginData.user)
