@@ -27,17 +27,24 @@ export interface User {
   id: number;
   name: string;
   email: string;
-  phone_number?: string | null;
+  phone_number: string | null;
   created_at: string;
+}
+
+// -----------------------------------------
+// Authentication Token
+// -----------------------------------------
+
+export interface TokenResponse {
+  access_token: string;
+  token_type: 'bearer';
 }
 
 // -----------------------------------------
 // Login Response
 // -----------------------------------------
 
-export interface LoginResponse {
-  access_token: string;
-  token_type: string;
+export interface LoginResponse extends TokenResponse {
   user: User;
 }
 
