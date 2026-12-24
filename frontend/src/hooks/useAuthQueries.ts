@@ -1,3 +1,5 @@
+// Manages authentication requests and queries using TanStack Query.
+// Providing hooks for login, logout, registration, and fetching the current user.
 import {
   useMutation,
   useQuery,
@@ -11,9 +13,14 @@ import type {
   RegisterRequest,
 } from '../types/auth';
 
+const authKeys = {
+  all: ['auth'] as const,
+  currentUser: ['auth', 'me'] as const,
+};
+
 export function useCurrentUser(enabled = true) {
   return useQuery({
-    queryKey: ['auth', 'me'],
+    queryKey: authKeys.currentUser,
     queryFn: authService.getCurrentUser,
     enabled,
     retry: false,
@@ -29,7 +36,7 @@ export function useLogin() {
 
     onSuccess: (result) => {
       queryClient.setQueryData(
-        ['auth', 'me'],
+        authKeys.currentUser,
         result.user
       );
     },
@@ -49,9 +56,13 @@ export function useLogout() {
   return useMutation({
     mutationFn: authService.logout,
 
-    onSettled: () => {
+    onSettled: async () => {
+      await queryClient.cancelQueries({
+        queryKey: authKeys.all,
+      });
+
       queryClient.removeQueries({
-        queryKey: ['auth'],
+        queryKey: authKeys.all,
       });
     },
   });

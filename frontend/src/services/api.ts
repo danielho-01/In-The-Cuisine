@@ -1,3 +1,4 @@
+// Communication with the backend API, including authentication handling, error normalization, and request/response interceptors.
 import axios, {
   AxiosHeaders,
   type AxiosRequestConfig,

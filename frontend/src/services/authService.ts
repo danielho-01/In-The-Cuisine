@@ -1,3 +1,5 @@
+// Defines the authentication service for handling user registration, login, logout, and fetching the current user. 
+// It utilizes the apiClient for making HTTP requests and manages authentication state using setAuthentication and clearAuthentication functions.
 import { apiClient, setAuthentication, clearAuthentication } from './api';
 
 import {
