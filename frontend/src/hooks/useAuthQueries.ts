@@ -34,7 +34,11 @@ export function useLogin() {
     mutationFn: (data: LoginRequest) =>
       authService.login(data),
 
-    onSuccess: (result) => {
+    onSuccess: async (result) => {
+      await queryClient.cancelQueries({
+        queryKey: authKeys.currentUser,
+      });
+
       queryClient.setQueryData(
         authKeys.currentUser,
         result.user
@@ -56,14 +60,22 @@ export function useLogout() {
   return useMutation({
     mutationFn: authService.logout,
 
-    onSettled: async () => {
+    onMutate: async () => {
       await queryClient.cancelQueries({
         queryKey: authKeys.all,
       });
 
-      queryClient.removeQueries({
-        queryKey: authKeys.all,
-      });
+      queryClient.setQueryData(
+        authKeys.currentUser,
+        null
+      );
+    },
+
+    onSettled: () => {
+      queryClient.setQueryData(
+        authKeys.currentUser,
+        null
+      );
     },
   });
 }

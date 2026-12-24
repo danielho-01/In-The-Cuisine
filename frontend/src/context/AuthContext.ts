@@ -1,5 +1,6 @@
 // Defines what authentication information is available globally.
 import { createContext } from 'react';
+
 import type { User, LoginRequest } from '../types/auth';
 
 export type AuthStatus =

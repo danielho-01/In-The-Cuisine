@@ -1,10 +1,12 @@
 // Connect TanStack Query with React Context.
+
+import { useCallback, useMemo } from 'react';
 import type { ReactNode } from 'react';
 
 import type { LoginRequest } from '../types/auth';
-import type { AuthStatus } from './authContext';
+import type { AuthStatus } from './AuthContext';
 
-import { AuthContext } from './authContext';
+import { AuthContext } from './AuthContext';
 
 import {
   useCurrentUser,
@@ -17,19 +19,15 @@ interface AuthProviderProps {
 }
 
 export function AuthProvider({ children }: AuthProviderProps) {
-  // Authentication queries and mutations
   const currentUserQuery = useCurrentUser();
   const loginMutation = useLogin();
   const logoutMutation = useLogout();
 
-  // TanStack Query is the single source of truth
   const user = currentUserQuery.data ?? null;
 
-  // Authentication loading state
   const isLoading =
     currentUserQuery.isPending && currentUserQuery.isFetching;
 
-  // Authentication status
   const isAuthenticated = !isLoading && user !== null;
 
   const status: AuthStatus = isLoading
@@ -38,7 +36,6 @@ export function AuthProvider({ children }: AuthProviderProps) {
       ? 'authenticated'
       : 'unauthenticated';
 
-  // Login action
   const login = useCallback(
     async (data: LoginRequest): Promise<void> => {
       await loginMutation.mutateAsync(data);
@@ -46,7 +43,6 @@ export function AuthProvider({ children }: AuthProviderProps) {
     [loginMutation]
   );
 
-  // Logout action
   const logout = useCallback(
     async (): Promise<void> => {
       await logoutMutation.mutateAsync();
@@ -54,7 +50,6 @@ export function AuthProvider({ children }: AuthProviderProps) {
     [logoutMutation]
   );
 
-  // Shared authentication context
   const value = useMemo(
     () => ({
       user,
