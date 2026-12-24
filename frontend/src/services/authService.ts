@@ -1,176 +1,64 @@
-import { apiClient } from './api';
+// Defines the authentication service for handling user registration, login, logout, and fetching the current user. 
+// It utilizes the apiClient for making HTTP requests and manages authentication state using setAuthentication and clearAuthentication functions.
+import { apiClient, setAuthentication, clearAuthentication } from './api';
+
+import {
+  userSchema,
+  loginResponseSchema,
+} from '../types/authSchemas';
 
 import type {
   LoginRequest,
   RegisterRequest,
-  LoginResponse,
-  User,
 } from '../types/auth';
 
-
-/**
- * Authentication Service
- *
- * Handles:
- * - Customer registration
- * - Email/password login
- * - Logout
- * - Current user profile
- *
- * Uses the shared API client from ITC-109.
- */
-
 export const authService = {
-
-  // ---------------------------------------
-  // Register
-  // ---------------------------------------
-
-  async register(
-    data: RegisterRequest
-  ): Promise<User> {
-    return apiClient<User>(
+  async register(data: RegisterRequest) {
+    const response = await apiClient<unknown>(
       '/auth/register',
       {
         method: 'POST',
-        body: JSON.stringify(data),
+        data,
       }
     );
+
+    return userSchema.parse(response);
   },
 
-
-  // ---------------------------------------
-  // Login
-  // ---------------------------------------
-
-  async login(
-    data: LoginRequest
-  ): Promise<LoginResponse> {
-    const result = await apiClient<LoginResponse>(
+  async login(data: LoginRequest) {
+    const response = await apiClient<unknown>(
       '/auth/login',
       {
         method: 'POST',
-        body: JSON.stringify(data),
+        data,
       }
     );
 
-    if (
-      !result.access_token ||
-      !result.user ||
-      result.token_type !== 'bearer'
-    ) {
-      throw new Error(
-        'Invalid login response from server.'
-      );
-    }
+    const result = loginResponseSchema.parse(response);
 
-    // Store access token
-    localStorage.setItem(
-      'access_token',
-      result.access_token
-    );
-
-    // Store user information
-    localStorage.setItem(
-      'user',
-      JSON.stringify(result.user)
-    );
+    setAuthentication(result.access_token, result.user);
 
     return result;
   },
 
-
-  // ---------------------------------------
-  // Logout
-  // ---------------------------------------
-
   async logout(): Promise<void> {
     try {
-      await apiClient<{ message: string }>(
-        '/auth/logout',
-        {
-          method: 'POST',
-        }
-      );
-
-        return {
-          success: false,
-          message:
-            'Too many login attempts. Please try again later.',
-        };
-      }
-
-      // -----------------------------------
-      // HTTP 401: Invalid credentials
-      // -----------------------------------
-
-      if (response.status === 401) {
-        return {
-          success: false,
-          message: 'Invalid email or password.',
-        };
-      }
-
-      // -----------------------------------
-      // Other API errors
-      // -----------------------------------
-
-      if (!response.ok) {
-        return {
-          success: false,
-          message: getErrorMessage(
-            body,
-            'Login failed. Please try again.'
-          ),
-        };
-      }
-
-      // -----------------------------------
-      // Successful login validation & storage
-      // -----------------------------------
-
-      const loginData = result as LoginResponse;
-
-      if (
-        !loginData ||
-        typeof loginData.access_token !== 'string' ||
-        !loginData.access_token ||
-        loginData.token_type !== 'bearer' ||
-        !loginData.user ||
-        typeof loginData.user.id !== 'number' ||
-        typeof loginData.user.email !== 'string'
-      ) {
-        return {
-          success: false,
-          message: 'Invalid login response from server.',
-        };
-      }
-
-      // Save access token
-      localStorage.setItem(
-        'access_token',
-        loginData.access_token
-      );
-
-      // Save user information
-      localStorage.setItem(
-        'user',
-        JSON.stringify(loginData.user)
-      );
+      await apiClient('/auth/logout', {
+        method: 'POST',
+      });
+    } finally {
+      clearAuthentication();
     }
   },
 
-
-  // ---------------------------------------
-  // Current User
-  // ---------------------------------------
-
-  async getCurrentUser(): Promise<User> {
-    return apiClient<User>(
+  async getCurrentUser() {
+    const response = await apiClient<unknown>(
       '/auth/me',
       {
         method: 'GET',
       }
     );
+
+    return userSchema.parse(response);
   },
 };
