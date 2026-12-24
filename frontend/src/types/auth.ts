@@ -1,3 +1,8 @@
+import type { z } from 'zod';
+import type { userSchema } from './authSchemas';
+
+export type User = z.infer<typeof userSchema>;
+
 // -----------------------------------------
 // Registration
 // -----------------------------------------
@@ -23,13 +28,14 @@ export interface LoginRequest {
 // User
 // -----------------------------------------
 
-export interface User {
-  id: number;
-  name: string;
-  email: string;
-  phone_number: string | null;
-  created_at: string;
-}
+// Superceeded by zod interface
+// export interface User {
+//   id: number;
+//   name: string;
+//   email: string;
+//   phone_number: string | null;
+//   created_at: string;
+// }
 
 // -----------------------------------------
 // Authentication Token
