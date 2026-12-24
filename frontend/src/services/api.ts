@@ -1,5 +1,4 @@
 import axios, {
-  AxiosError,
   AxiosHeaders,
   type AxiosRequestConfig,
   type InternalAxiosRequestConfig,
@@ -43,13 +42,19 @@ interface RetryConfig extends InternalAxiosRequestConfig {
 // -----------------------------------------
 
 export class ApiError extends Error {
+  status: number;
+  errors?: Record<string, string>;
+
   constructor(
-    public status: number,
+    status: number,
     message: string,
-    public errors?: Record<string, string>
+    errors?: Record<string, string>
   ) {
     super(message);
+
     this.name = 'ApiError';
+    this.status = status;
+    this.errors = errors;
   }
 }
 
@@ -225,13 +230,13 @@ function normalizeAxiosError(error: unknown): ApiError {
 // Axios Instances
 // -----------------------------------------
 
-const api = axios.create({
+export const api = axios.create({
   baseURL: API_BASE_URL,
   timeout: DEFAULT_TIMEOUT_MS,
   withCredentials: true,
 });
 
-const refreshApi = axios.create({
+export const refreshApi = axios.create({
   baseURL: API_BASE_URL,
   timeout: DEFAULT_TIMEOUT_MS,
   withCredentials: true,

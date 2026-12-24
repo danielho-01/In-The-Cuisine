@@ -1,7 +1,9 @@
-import React, { useState, FormEvent } from 'react';
+import React, { useState } from 'react';
+import type { FormEvent } from 'react';
 import { InputField } from '../components/forms/InputField';
 import { authService } from '../services/authService';
 import type { RegisterRequest } from '../types/auth';
+import { ApiError } from '../services/api';
 
 const UK_PHONE_REGEX = /^(?:(?:\+44\s?|0)(?:7\d{3}\s?\d{6}|[1-9]\d{2,4}\s?\d{3,6}))$/;
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -88,18 +90,22 @@ export default function RegisterPage() {
     setIsLoading(true);
 
     try {
-      const response = await authService.register(formData);
-
-      if (response.success) {
-        setIsSuccess(true);
-      } else {
-        if (response.errors) {
-          setErrors(response.errors);
-        }
-        setApiError(response.message || 'Registration failed. Please try again.');
-      }
+      await authService.register(formData);
+      setIsSuccess(true);
     } catch (error) {
-      setApiError('An unexpected error occurred. Please try again later.');
+      if (error instanceof ApiError) {
+        if (error.errors) {
+          setErrors(error.errors);
+        } else {
+          setApiError(error.message);
+        }
+      } else {
+        setApiError(
+          error instanceof Error
+            ? error.message
+            : 'Registration failed. Please try again.'
+        );
+      }
     } finally {
       setIsLoading(false);
     }

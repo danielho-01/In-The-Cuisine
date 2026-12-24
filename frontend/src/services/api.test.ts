@@ -1,48 +1,43 @@
-/**
- * @vitest-environment jsdom
- */
-
 import {
-  describe,
-  it,
-  expect,
   beforeEach,
   afterEach,
+  describe,
+  expect,
+  it,
   vi,
 } from 'vitest';
+import { AxiosHeaders } from 'axios';
+import MockAdapter from 'axios-mock-adapter';
 
-import { apiClient } from './api';
-
+import {
+  api,
+  refreshApi,
+  apiClient,
+  ApiError,
+  clearAuthentication,
+  setAuthentication,
+  SESSION_EXPIRED_EVENT,
+} from './api';
 
 // -----------------------------------------
-// Test Helpers
+// Configuration
 // -----------------------------------------
 
-function mockResponse(
-  status: number,
-  data: unknown = {}
-): Response {
-  return new Response(
-    JSON.stringify(data),
-    {
-      status,
-      headers: {
-        'Content-Type': 'application/json',
-      },
-    }
-  );
-}
+const API_BASE_URL = (
+  import.meta.env.VITE_API_BASE_URL ||
+  'http://localhost:8000'
+).replace(/\/+$/, '');
 
-function getHeaders(callIndex: number): Headers {
-  const fetchMock = vi.mocked(fetch);
+const mock = new MockAdapter(api);
+const refreshMock = new MockAdapter(refreshApi);
 
-  const options = fetchMock.mock.calls[
-    callIndex
-  ][1];
-
-  return new Headers(options?.headers);
-}
-
+const testUser = {
+  id: 1,
+  name: 'Test User',
+  email: 'test@example.com',
+  phone_number: '+442083661177',
+  created_at: '2026-12-23T10:00:00Z',
+};
 
 // -----------------------------------------
 // Setup
@@ -50,378 +45,405 @@ function getHeaders(callIndex: number): Headers {
 
 beforeEach(() => {
   localStorage.clear();
-
-  vi.stubGlobal(
-    'fetch',
-    vi.fn()
-  );
-});
-
-afterEach(() => {
-  vi.unstubAllGlobals();
+  mock.reset();
+  refreshMock.reset();
   vi.clearAllMocks();
 });
 
+afterEach(() => {
+  mock.reset();
+  refreshMock.reset();
+  vi.restoreAllMocks();
+});
 
 // -----------------------------------------
-// Tests
+// Basic API Requests
 // -----------------------------------------
 
-describe('ITC-109: Shared API Client', () => {
+describe('apiClient', () => {
+  it('returns response data for successful GET requests', async () => {
+    mock.onGet(`${API_BASE_URL}/test`).reply(200, {
+      message: 'Success',
+    });
 
-  // ---------------------------------------
-  // Test 1: Valid access token
-  // ---------------------------------------
+    const response = await apiClient<{ message: string }>('/test');
 
-  it('attaches a bearer token to protected requests', async () => {
-    localStorage.setItem(
-      'access_token',
-      'valid-token'
-    );
-
-    vi.mocked(fetch).mockResolvedValue(
-      mockResponse(200, { id: 1 })
-    );
-
-    const response = await apiClient('/auth/me');
-
-    expect(response.status).toBe(200);
-
-    const headers = getHeaders(0);
-
-    expect(
-      headers.get('Authorization')
-    ).toBe('Bearer valid-token');
+    expect(response.message).toBe('Success');
   });
 
+  it('supports successful POST requests', async () => {
+    mock.onPost(`${API_BASE_URL}/test`).reply(201, {
+      message: 'Created',
+    });
 
-  // ---------------------------------------
-  // Test 2: No access token
-  // ---------------------------------------
-
-  it('sends requests without an Authorization header when no token exists', async () => {
-    vi.mocked(fetch).mockResolvedValue(
-      mockResponse(200)
-    );
-
-    const response = await apiClient('/restaurants');
-
-    expect(response.status).toBe(200);
-
-    const headers = getHeaders(0);
-
-    expect(
-      headers.has('Authorization')
-    ).toBe(false);
-  });
-
-
-  // ---------------------------------------
-  // Test 3: Successful API request
-  // ---------------------------------------
-
-  it('returns successful responses without refreshing', async () => {
-    localStorage.setItem(
-      'access_token',
-      'valid-token'
-    );
-
-    vi.mocked(fetch).mockResolvedValue(
-      mockResponse(200, {
-        name: 'Test Restaurant',
-      })
-    );
-
-    const response = await apiClient('/restaurants');
-
-    expect(response.status).toBe(200);
-
-    expect(
-      vi.mocked(fetch)
-    ).toHaveBeenCalledTimes(1);
-  });
-
-
-  // ---------------------------------------
-  // Test 4: Expired access token
-  // ---------------------------------------
-
-  it('refreshes an expired access token and retries the request', async () => {
-    localStorage.setItem(
-      'access_token',
-      'expired-token'
-    );
-
-    vi.mocked(fetch)
-      .mockResolvedValueOnce(
-        mockResponse(401)
-      )
-      .mockResolvedValueOnce(
-        mockResponse(200, {
-          access_token: 'new-token',
-          token_type: 'bearer',
-        })
-      )
-      .mockResolvedValueOnce(
-        mockResponse(200, {
-          id: 1,
-        })
-      );
-
-    const response = await apiClient('/auth/me');
-
-    expect(response.status).toBe(200);
-
-    expect(
-      localStorage.getItem('access_token')
-    ).toBe('new-token');
-
-    expect(
-      vi.mocked(fetch)
-    ).toHaveBeenCalledTimes(3);
-
-    const retryHeaders = getHeaders(2);
-
-    expect(
-      retryHeaders.get('Authorization')
-    ).toBe('Bearer new-token');
-  });
-
-
-  // ---------------------------------------
-  // Test 5: Duplicate refresh prevention
-  // ---------------------------------------
-
-  it('uses one refresh request for simultaneous expired-token responses', async () => {
-    localStorage.setItem(
-      'access_token',
-      'expired-token'
-    );
-
-    let refreshCalls = 0;
-
-    vi.mocked(fetch).mockImplementation(
-      async (input, options) => {
-        const url = String(input);
-
-        if (url.endsWith('/auth/refresh')) {
-          refreshCalls++;
-
-          return mockResponse(200, {
-            access_token: 'renewed-token',
-            token_type: 'bearer',
-          });
-        }
-
-        const headers = new Headers(
-          options?.headers
-        );
-
-        const authorization = headers.get(
-          'Authorization'
-        );
-
-        if (
-          authorization ===
-          'Bearer expired-token'
-        ) {
-          return mockResponse(401);
-        }
-
-        return mockResponse(200);
-      }
-    );
-
-    const responses = await Promise.all([
-      apiClient('/auth/me'),
-      apiClient('/restaurants'),
-      apiClient('/menu-items'),
-    ]);
-
-    expect(refreshCalls).toBe(1);
-
-    expect(
-      responses.every(
-        response => response.status === 200
-      )
-    ).toBe(true);
-
-    expect(
-      localStorage.getItem('access_token')
-    ).toBe('renewed-token');
-  });
-
-
-  // ---------------------------------------
-  // Test 6: Invalid refresh token
-  // ---------------------------------------
-
-  it('clears authentication when refresh returns 401', async () => {
-    localStorage.setItem(
-      'access_token',
-      'expired-token'
-    );
-
-    localStorage.setItem(
-      'user',
-      JSON.stringify({ id: 1 })
-    );
-
-    vi.mocked(fetch)
-      .mockResolvedValueOnce(
-        mockResponse(401)
-      )
-      .mockResolvedValueOnce(
-        mockResponse(401)
-      );
-
-    await expect(
-      apiClient('/auth/me')
-    ).rejects.toThrow(
-      'Session expired. Please log in again.'
-    );
-
-    expect(
-      localStorage.getItem('access_token')
-    ).toBeNull();
-
-    expect(
-      localStorage.getItem('user')
-    ).toBeNull();
-  });
-
-
-  // ---------------------------------------
-  // Test 7: Temporary authentication failure
-  // ---------------------------------------
-
-  it('preserves authentication when refresh returns 503', async () => {
-    localStorage.setItem(
-      'access_token',
-      'expired-token'
-    );
-
-    localStorage.setItem(
-      'user',
-      JSON.stringify({ id: 1 })
-    );
-
-    vi.mocked(fetch)
-      .mockResolvedValueOnce(
-        mockResponse(401)
-      )
-      .mockResolvedValueOnce(
-        mockResponse(503)
-      );
-
-    await expect(
-      apiClient('/auth/me')
-    ).rejects.toThrow(
-      'Unable to refresh session'
-    );
-
-    expect(
-      localStorage.getItem('access_token')
-    ).toBe('expired-token');
-
-    expect(
-      localStorage.getItem('user')
-    ).not.toBeNull();
-  });
-
-
-  // ---------------------------------------
-  // Test 8: Login exclusion
-  // ---------------------------------------
-
-  it('does not refresh when login returns 401', async () => {
-    vi.mocked(fetch).mockResolvedValue(
-      mockResponse(401)
-    );
-
-    const response = await apiClient(
-      '/auth/login',
+    const response = await apiClient<{ message: string }>(
+      '/test',
       {
         method: 'POST',
-        body: JSON.stringify({
-          email: 'customer@example.com',
-          password: 'WrongPassword123!',
-        }),
+        data: {
+          name: 'Test',
+        },
       }
     );
 
-    expect(response.status).toBe(401);
-
-    expect(
-      vi.mocked(fetch)
-    ).toHaveBeenCalledTimes(1);
+    expect(response.message).toBe('Created');
   });
 
+  it('supports endpoints without leading slashes', async () => {
+    mock.onGet(`${API_BASE_URL}/test`).reply(200, {
+      message: 'Success',
+    });
 
-  // ---------------------------------------
-  // Test 9: Invalid refresh response
-  // ---------------------------------------
+    const response = await apiClient<{ message: string }>('test');
 
-  it('rejects an invalid refresh response', async () => {
-    localStorage.setItem(
-      'access_token',
-      'expired-token'
-    );
+    expect(response.message).toBe('Success');
+  });
 
-    vi.mocked(fetch)
-      .mockResolvedValueOnce(
-        mockResponse(401)
-      )
-      .mockResolvedValueOnce(
-        mockResponse(200, {
-          access_token: '',
-          token_type: 'bearer',
-        })
-      );
+  it('handles 204 No Content responses', async () => {
+    mock.onDelete(`${API_BASE_URL}/test`).reply(204);
+
+    const response = await apiClient<void>('/test', {
+      method: 'DELETE',
+    });
+
+    expect(response).toBeUndefined();
+  });
+});
+
+// -----------------------------------------
+// Authentication Headers
+// -----------------------------------------
+
+describe('authentication headers', () => {
+  it('adds a bearer token to protected requests', async () => {
+    setAuthentication('test-token', testUser);
+
+    mock.onGet(`${API_BASE_URL}/protected`).reply((config) => {
+      expect(
+        AxiosHeaders.from(config.headers).get('Authorization')
+      ).toBe('Bearer test-token');
+
+      return [200, { message: 'Success' }];
+    });
+
+    await apiClient('/protected');
+  });
+
+  it('does not attach the token to login requests', async () => {
+    setAuthentication('test-token', testUser);
+
+    mock.onPost(`${API_BASE_URL}/auth/login`).reply((config) => {
+      expect(
+        AxiosHeaders.from(config.headers).get('Authorization')
+      ).toBeUndefined();
+
+      return [200, { message: 'Success' }];
+    });
+
+    await apiClient('/auth/login', {
+      method: 'POST',
+      data: {
+        email: 'test@example.com',
+        password: 'Password123!',
+      },
+    });
+  });
+});
+
+// -----------------------------------------
+// HTTP Errors
+// -----------------------------------------
+
+describe('HTTP error handling', () => {
+  it('converts 400 responses into ApiError', async () => {
+    mock.onGet(`${API_BASE_URL}/bad-request`).reply(400, {
+      detail: 'Invalid request.',
+    });
 
     await expect(
-      apiClient('/auth/me')
-    ).rejects.toThrow(
-      'Invalid refresh response payload'
-    );
-
-    expect(
-      localStorage.getItem('access_token')
-    ).toBe('expired-token');
+      apiClient('/bad-request')
+    ).rejects.toMatchObject({
+      status: 400,
+      message: 'Invalid request.',
+    });
   });
 
+  it('handles 403 Forbidden', async () => {
+    mock.onGet(`${API_BASE_URL}/forbidden`).reply(403);
 
-  // ---------------------------------------
-  // Test 10: Single retry
-  // ---------------------------------------
+    await expect(
+      apiClient('/forbidden')
+    ).rejects.toBeInstanceOf(ApiError);
+  });
 
-  it('does not refresh repeatedly when the retried request returns 401', async () => {
-    localStorage.setItem(
-      'access_token',
-      'expired-token'
+  it('handles 404 Not Found', async () => {
+    mock.onGet(`${API_BASE_URL}/missing`).reply(404);
+
+    await expect(
+      apiClient('/missing')
+    ).rejects.toMatchObject({
+      status: 404,
+    });
+  });
+
+  it('handles 409 Conflict', async () => {
+    mock.onPost(`${API_BASE_URL}/conflict`).reply(409, {
+      detail: 'Resource already exists.',
+    });
+
+    await expect(
+      apiClient('/conflict', {
+        method: 'POST',
+      })
+    ).rejects.toMatchObject({
+      status: 409,
+      message: 'Resource already exists.',
+    });
+  });
+
+  it('handles 429 Too Many Requests', async () => {
+    mock.onPost(`${API_BASE_URL}/auth/login`).reply(429);
+
+    await expect(
+      apiClient('/auth/login', {
+        method: 'POST',
+      })
+    ).rejects.toMatchObject({
+      status: 429,
+    });
+  });
+
+  it('handles server errors', async () => {
+    mock.onGet(`${API_BASE_URL}/server-error`).reply(500);
+
+    await expect(
+      apiClient('/server-error')
+    ).rejects.toMatchObject({
+      status: 500,
+    });
+  });
+});
+
+// -----------------------------------------
+// FastAPI Validation Errors
+// -----------------------------------------
+
+describe('validation errors', () => {
+  it('maps FastAPI validation errors to fields', async () => {
+    mock.onPost(`${API_BASE_URL}/auth/register`).reply(422, {
+      detail: [
+        {
+          loc: ['body', 'email'],
+          msg: 'Invalid email address.',
+          type: 'value_error',
+        },
+        {
+          loc: ['body', 'password'],
+          msg: 'Password is too short.',
+          type: 'value_error',
+        },
+      ],
+    });
+
+    await expect(
+      apiClient('/auth/register', {
+        method: 'POST',
+        data: {},
+      })
+    ).rejects.toMatchObject({
+      status: 422,
+      errors: {
+        email: 'Invalid email address.',
+        password: 'Password is too short.',
+      },
+    });
+  });
+});
+
+// -----------------------------------------
+// Token Refresh
+// -----------------------------------------
+
+describe('token refresh', () => {
+  it('refreshes an expired token and retries the request', async () => {
+    setAuthentication('expired-token', testUser);
+
+    let requestCount = 0;
+
+    mock.onGet(`${API_BASE_URL}/protected`).reply(() => {
+      requestCount++;
+
+      if (requestCount === 1) {
+        return [401];
+      }
+
+      return [200, { message: 'Success' }];
+    });
+
+    refreshMock.onPost(`${API_BASE_URL}/auth/refresh`).reply(200, {
+      access_token: 'new-token',
+      token_type: 'bearer',
+    });
+
+    const response = await apiClient<{ message: string }>(
+      '/protected'
     );
 
-    vi.mocked(fetch)
-      .mockResolvedValueOnce(
-        mockResponse(401)
-      )
-      .mockResolvedValueOnce(
-        mockResponse(200, {
+    expect(response.message).toBe('Success');
+    expect(requestCount).toBe(2);
+    expect(localStorage.getItem('access_token')).toBe('new-token');
+  });
+
+  it('shares a single refresh request between concurrent calls', async () => {
+    setAuthentication('expired-token', testUser);
+
+    let refreshCount = 0;
+
+    mock.onGet(`${API_BASE_URL}/protected`).reply((config) => {
+      const authorization = AxiosHeaders.from(config.headers).get('Authorization');
+
+      if (authorization === 'Bearer expired-token') {
+        return [401];
+      }
+
+      return [200, { message: 'Success' }];
+    });
+
+    refreshMock.onPost(`${API_BASE_URL}/auth/refresh`).reply(() => {
+      refreshCount++;
+
+      return [
+        200,
+        {
           access_token: 'new-token',
           token_type: 'bearer',
-        })
-      )
-      .mockResolvedValueOnce(
-        mockResponse(401)
-      );
+        },
+      ];
+    });
 
-    const response = await apiClient('/auth/me');
+    const results = await Promise.all([
+      apiClient<{ message: string }>('/protected'),
+      apiClient<{ message: string }>('/protected'),
+      apiClient<{ message: string }>('/protected'),
+    ]);
 
-    expect(response.status).toBe(401);
+    expect(results).toHaveLength(3);
+    expect(results.every((result) => result.message === 'Success')).toBe(
+      true
+    );
 
-    expect(
-      vi.mocked(fetch)
-    ).toHaveBeenCalledTimes(3);
+    expect(refreshCount).toBe(1);
   });
 
+  it('expires the session when refresh returns 401', async () => {
+    setAuthentication('expired-token', testUser);
+
+    const listener = vi.fn();
+
+    window.addEventListener(
+      SESSION_EXPIRED_EVENT,
+      listener
+    );
+
+    try {
+      mock.onGet(`${API_BASE_URL}/protected`).reply(401);
+
+      refreshMock.onPost(`${API_BASE_URL}/auth/refresh`).reply(401);
+
+      await expect(
+        apiClient('/protected')
+      ).rejects.toMatchObject({
+        status: 401,
+      });
+
+      expect(localStorage.getItem('access_token')).toBeNull();
+      expect(localStorage.getItem('user')).toBeNull();
+      expect(listener).toHaveBeenCalledTimes(1);
+    } finally {
+      window.removeEventListener(
+        SESSION_EXPIRED_EVENT,
+        listener
+      );
+    }
+  });
+
+  it('expires the session when the retried request returns 401', async () => {
+    setAuthentication('expired-token', testUser);
+
+    const listener = vi.fn();
+
+    window.addEventListener(
+      SESSION_EXPIRED_EVENT,
+      listener
+    );
+
+    try {
+      mock.onGet(`${API_BASE_URL}/protected`).reply(401);
+
+      refreshMock.onPost(`${API_BASE_URL}/auth/refresh`).reply(200, {
+        access_token: 'new-token',
+        token_type: 'bearer',
+      });
+
+      await expect(
+        apiClient('/protected')
+      ).rejects.toMatchObject({
+        status: 401,
+      });
+
+      expect(localStorage.getItem('access_token')).toBeNull();
+      expect(listener).toHaveBeenCalledTimes(1);
+    } finally {
+      window.removeEventListener(
+        SESSION_EXPIRED_EVENT,
+        listener
+      );
+    }
+  });
+});
+
+// -----------------------------------------
+// Logout and Session State
+// -----------------------------------------
+
+describe('authentication state', () => {
+  it('stores authentication information', () => {
+    setAuthentication('test-token', testUser);
+
+    expect(localStorage.getItem('access_token')).toBe('test-token');
+
+    expect(JSON.parse(localStorage.getItem('user') ?? '{}')).toEqual(
+      testUser
+    );
+  });
+
+  it('clears authentication information', () => {
+    setAuthentication('test-token', testUser);
+
+    clearAuthentication();
+
+    expect(localStorage.getItem('access_token')).toBeNull();
+    expect(localStorage.getItem('user')).toBeNull();
+  });
+
+  it('does not refresh tokens during logout', async () => {
+    setAuthentication('test-token', testUser);
+
+    let refreshCount = 0;
+
+    mock.onPost(`${API_BASE_URL}/auth/logout`).reply(200, {
+      message: 'Logged out.',
+    });
+
+    refreshMock.onPost(`${API_BASE_URL}/auth/refresh`).reply(() => {
+      refreshCount++;
+      return [200, {}];
+    });
+
+    await apiClient('/auth/logout', {
+      method: 'POST',
+    });
+
+    expect(refreshCount).toBe(0);
+  });
 });

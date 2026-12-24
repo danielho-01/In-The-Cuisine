@@ -46,11 +46,24 @@ export default function LoginPage() {
 
     try {
       // Call the authentication service
-      const result = await authService.login({ email, password });
+      try {
+        const result = await authService.login({
+          email, 
+          password
+        });
+        // Login succeeded.
+        // The service has already stored the access token.
+        console.log('Logged in:', result.user);
 
-      if (!result.success) {
-        setErrors({ general: result.message || "Invalid email or password." });
-        return;
+        // Preserve your existing successful-login navigation.
+
+      } catch (error) {
+        setErrors({
+          general:
+            error instanceof Error
+              ? error.message
+              : 'Invalid email or password.',
+        });
       }
 
       // Successful login -> Redirect to dashboard

@@ -51,16 +51,15 @@ describe('RegisterPage', () => {
   });
 
   it('successfully registers with valid data', async () => {
-    vi.mocked(authService.register).mockResolvedValueOnce({
-      success: true,
-      data: {
-        id: 1,
-        name: 'John Doe',
-        email: 'john@example.com',
-        phone_number: '+447123456789',
-        created_at: '2026-01-01T00:00:00Z',
-      },
-    });
+    const mockUser = {
+      id: 1,
+      name: 'Test User',
+      email: 'test@example.com',
+      phone_number: '+442083661177',
+      created_at: '2026-12-23T10:00:00Z',
+    };
+
+    vi.mocked(authService.register).mockResolvedValue(mockUser);
 
     render(<RegisterPage />);
 

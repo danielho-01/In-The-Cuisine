@@ -1,4 +1,4 @@
-import { apiClient, ApiError } from './api';
+import { apiClient, ApiError } from '../services/api';
 import type {
   LoginRequest,
   RegisterRequest,
@@ -11,7 +11,7 @@ export const authService = {
   async register(data: RegisterRequest): Promise<User> {
     return apiClient<User>('/auth/register', {
       method: 'POST',
-      body: JSON.stringify(data),
+      data,
     });
   },
 
@@ -21,7 +21,7 @@ export const authService = {
     try {
         result = await apiClient<LoginResponse>('/auth/login', {
             method: 'POST',
-            body: JSON.stringify(data),
+            data,
         });
         } catch (err) {
         if (err instanceof ApiError) {
