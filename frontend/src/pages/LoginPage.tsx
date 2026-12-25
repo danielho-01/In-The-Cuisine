@@ -1,9 +1,10 @@
 import React, { useState } from "react";
 import { useNavigate, Link } from "react-router-dom";
-import { authService } from "../services/authService";
+import { useAuth } from "../hooks/useAuth";
 
 export default function LoginPage() {
   const navigate = useNavigate();
+  const { login } = useAuth();
 
   // Form state
   const [email, setEmail] = useState("");
@@ -45,31 +46,21 @@ export default function LoginPage() {
     setIsSubmitting(true);
 
     try {
-      // Call the authentication service
-      try {
-        const result = await authService.login({
-          email, 
-          password
-        });
-        // Login succeeded.
-        // The service has already stored the access token.
-        console.log('Logged in:', result.user);
+      await login({
+        email: email.trim(),
+        password,
+      });
 
-        // Preserve your existing successful-login navigation.
+      // Authentication succeeded and global state is updated.
+      navigate('/dashboard', { replace: true });
 
-      } catch (error) {
-        setErrors({
-          general:
-            error instanceof Error
-              ? error.message
-              : 'Invalid email or password.',
-        });
-      }
-
-      // Successful login -> Redirect to dashboard
-      navigate("/dashboard");
-    } catch (err) {
-      setErrors({ general: "An unexpected error occurred. Please try again." });
+    } catch (error) {
+      setErrors({
+        general:
+          error instanceof Error
+            ? error.message
+            : 'Invalid email or password.',
+      });
     } finally {
       setIsSubmitting(false);
     }
