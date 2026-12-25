@@ -102,7 +102,7 @@ describe('ITC-111 Customer Logout Button', () => {
 
     await waitFor(() => {
       expect(mockNavigate).toHaveBeenCalledWith(
-        '/',
+        '/login',
         { replace: true }
       );
     });

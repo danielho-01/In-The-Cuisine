@@ -17,9 +17,12 @@ export function LogoutButton() {
     try {
       await logout();
     } catch (error) {
-      console.error('Logout request failed:', error);
+      console.warn(
+        'Server-side logout failed; local authentication was cleared.',
+        error
+      );
     } finally {
-      navigate('/', { replace: true });
+      navigate('/login', { replace: true });
       setIsLoggingOut(false);
     }
   }
