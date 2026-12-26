@@ -1,3 +1,4 @@
+# backend\app\services\social_auth\discovery.py
 import os
 
 from urllib.parse import urlencode
