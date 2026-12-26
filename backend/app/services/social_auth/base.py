@@ -177,17 +177,7 @@ class BaseOIDCProvider(ABC):
         nonce: str,
         code_verifier: str,
     ) -> str:
-        """
-        Build the authorization URL using lazily retrieved OIDC metadata.
-
-        Retrieve and validate discovery metadata asynchronously,
-        then construct the authorization URL with:
-            - state
-            - nonce
-            - PKCE S256 challenge
-
-        The discovery client should cache validated metadata.
-        """
+        """Build an authorization URL using discovered OIDC metadata."""
         raise NotImplementedError
 
     @abstractmethod
