@@ -1,262 +1,251 @@
 # backend\app\services\social_auth\discovery.py
-import os
+import asyncio
+import copy
+import json
+import math
+import re
+import time
 
-from urllib.parse import urlencode
+from collections.abc import Mapping
+from typing import Any
+from urllib.parse import urlsplit
+from uuid import UUID
 
 import httpx
 
-from .base import (
-    BaseOIDCProvider,
-    SocialProviderName,
-    OIDCTokenResponse,
-    SocialIdentityClaims,
-    TokenEndpointError,
-    InvalidTokenResponseError,
-    IDTokenValidationError,
-    pkce_s256_challenge,
-    validate_token_response,
+from .base import AuthenticationError
+
+
+# ---------------------------------------------------------
+# Exceptions
+# ---------------------------------------------------------
+
+class OIDCDiscoveryError(AuthenticationError):
+    """OIDC discovery failed or returned untrusted metadata."""
+
+
+# ---------------------------------------------------------
+# Constants
+# ---------------------------------------------------------
+
+DEFAULT_CACHE_TTL = 3600
+DEFAULT_HTTP_TIMEOUT = 10.0
+MAX_METADATA_BYTES = 65536
+
+REQUIRED_METADATA_FIELDS = (
+    "issuer",
+    "authorization_endpoint",
+    "token_endpoint",
+    "jwks_uri",
 )
 
-from .discovery import OIDCDiscoveryClient
+GOOGLE_DISCOVERY_URL = (
+    "https://accounts.google.com/"
+    ".well-known/openid-configuration"
+)
+
+GOOGLE_ISSUER = "https://accounts.google.com"
+
+GOOGLE_ENDPOINTS = {
+    "authorization_endpoint": (
+        "https://accounts.google.com/o/oauth2/v2/auth"
+    ),
+    "token_endpoint": (
+        "https://oauth2.googleapis.com/token"
+    ),
+    "jwks_uri": (
+        "https://www.googleapis.com/oauth2/v3/certs"
+    ),
+}
+
+GOOGLE_ENDPOINT_HOSTS = frozenset({
+    "accounts.google.com",
+    "oauth2.googleapis.com",
+    "www.googleapis.com",
+})
+
+MICROSOFT_ENDPOINT_HOSTS = frozenset({
+    "login.microsoftonline.com",
+})
+
+MICROSOFT_DISCOVERY_PATTERN = re.compile(
+    r"^/([0-9a-fA-F-]{36})/v2\.0/"
+    r"\.well-known/openid-configuration$"
+)
 
 
 # ---------------------------------------------------------
-# Shared OIDC Provider
+# URL Validation
 # ---------------------------------------------------------
 
-class OIDCProvider(BaseOIDCProvider):
+def _validate_https_url(
+    value: object,
+    *,
+    allowed_hosts: frozenset[str],
+) -> str:
+    """Validate an HTTPS URL whose host is explicitly trusted."""
+
+    if not isinstance(value, str) or not value:
+        raise OIDCDiscoveryError(
+            "OIDC endpoint must be a non-empty URL"
+        )
+
+    if any(
+        char.isspace() or ord(char) < 32
+        for char in value
+    ):
+        raise OIDCDiscoveryError(
+            "OIDC endpoint contains invalid characters"
+        )
+
+    if "\\" in value:
+        raise OIDCDiscoveryError(
+            "Invalid OIDC endpoint URL"
+        )
+
+    try:
+        parsed = urlsplit(value)
+        hostname = parsed.hostname
+        port = parsed.port
+
+    except ValueError as exc:
+        raise OIDCDiscoveryError(
+            "Malformed OIDC endpoint URL"
+        ) from exc
+
+    if parsed.scheme != "https":
+        raise OIDCDiscoveryError(
+            "OIDC endpoints must use HTTPS"
+        )
+
+    if hostname not in allowed_hosts:
+        raise OIDCDiscoveryError(
+            "Untrusted OIDC endpoint host"
+        )
+
+    if port not in (None, 443):
+        raise OIDCDiscoveryError(
+            "Unexpected OIDC endpoint port"
+        )
+
+    if (
+        parsed.username is not None
+        or parsed.password is not None
+    ):
+        raise OIDCDiscoveryError(
+            "OIDC endpoint credentials are not allowed"
+        )
+
+    if parsed.fragment:
+        raise OIDCDiscoveryError(
+            "OIDC endpoint fragments are not allowed"
+        )
+
+    if parsed.query:
+        raise OIDCDiscoveryError(
+            "OIDC endpoint query parameters are not allowed"
+        )
+
+    if not parsed.path.startswith("/"):
+        raise OIDCDiscoveryError(
+            "Invalid OIDC endpoint path"
+        )
+
+    return value
+
+
+# ---------------------------------------------------------
+# Provider Configuration
+# ---------------------------------------------------------
+
+def _resolve_provider_configuration(
+    discovery_url: str,
+) -> tuple[str, frozenset[str]]:
     """
-    Shared implementation for OIDC authentication providers.
+    Resolve trusted provider configuration.
 
-    Responsibilities:
-        - Configuration validation
-        - Lazy OIDC discovery
-        - Authorization URL generation
-        - PKCE S256 support
-        - Authorization code exchange
-        - Token response validation
-
-    Provider-specific implementations supply:
-        - Provider name
-        - Discovery URL
-        - OAuth scopes
-        - ID token verification
+    Only Google and tenant-specific Microsoft Entra
+    discovery URLs are supported.
     """
 
-    def __init__(
-        self,
-        *,
-        client_id: str,
-        client_secret: str,
-        redirect_uri: str,
-        discovery_url: str,
-        scopes: str,
-    ) -> None:
-
-        if not client_id:
-            raise ValueError("OIDC client_id is required")
-
-        if not redirect_uri:
-            raise ValueError("OIDC redirect_uri is required")
-
-        if not client_secret:
-            raise ValueError("OIDC client_secret is required")
-
-        self.client_id = client_id
-        self.client_secret = client_secret
-        self.redirect_uri = redirect_uri
-        self.scopes = scopes
-
-        self.discovery = OIDCDiscoveryClient(
-            discovery_url
+    if not isinstance(discovery_url, str) or not discovery_url:
+        raise OIDCDiscoveryError(
+            "Discovery URL must be a non-empty string"
         )
 
     # -----------------------------------------------------
-    # Authorization URL
+    # Google
     # -----------------------------------------------------
 
-    async def get_authorization_url(
-        self,
-        *,
-        state: str,
-        nonce: str,
-        code_verifier: str,
-    ) -> str:
-        """
-        Generate an authorization URL using discovered metadata.
-
-        Discovery metadata is fetched lazily and cached
-        by OIDCDiscoveryClient.
-        """
-
-        metadata = await self.discovery.get_metadata()
-
-        code_challenge = pkce_s256_challenge(
-            code_verifier
-        )
-
-        params = {
-            "client_id": self.client_id,
-            "redirect_uri": self.redirect_uri,
-            "response_type": "code",
-            "scope": self.scopes,
-            "state": state,
-            "nonce": nonce,
-            "code_challenge": code_challenge,
-            "code_challenge_method": "S256",
-            "response_mode": "query",
-        }
-
-        authorization_endpoint = metadata[
-            "authorization_endpoint"
-        ]
-
+    if discovery_url == GOOGLE_DISCOVERY_URL:
         return (
-            f"{authorization_endpoint}?"
-            f"{urlencode(params)}"
+            GOOGLE_ISSUER,
+            GOOGLE_ENDPOINT_HOSTS,
         )
 
     # -----------------------------------------------------
-    # Authorization Code Exchange
+    # Microsoft
     # -----------------------------------------------------
 
-    async def exchange_code_for_tokens(
-        self,
-        *,
-        code: str,
-        code_verifier: str,
-    ) -> OIDCTokenResponse:
-        """
-        Exchange an authorization code for provider tokens.
+    _validate_https_url(
+        discovery_url,
+        allowed_hosts=MICROSOFT_ENDPOINT_HOSTS,
+    )
 
-        The response is validated before being returned.
-        """
+    parsed = urlsplit(discovery_url)
 
-        metadata = await self.discovery.get_metadata()
+    match = MICROSOFT_DISCOVERY_PATTERN.fullmatch(
+        parsed.path
+    )
 
-        token_endpoint = metadata["token_endpoint"]
+    if match is None:
+        raise OIDCDiscoveryError(
+            "Unsupported Microsoft discovery URL"
+        )
 
-        try:
-            async with httpx.AsyncClient(
-                timeout=10.0
-            ) as client:
+    tenant_id = match.group(1)
 
-                response = await client.post(
-                    token_endpoint,
-                    data={
-                        "client_id": self.client_id,
-                        "client_secret": self.client_secret,
-                        "code": code,
-                        "code_verifier": code_verifier,
-                        "grant_type": "authorization_code",
-                        "redirect_uri": self.redirect_uri,
-                    },
-                )
+    try:
+        tenant = UUID(tenant_id)
 
-                response.raise_for_status()
+    except ValueError as exc:
+        raise OIDCDiscoveryError(
+            "Invalid Microsoft tenant identifier"
+        ) from exc
 
-        except httpx.HTTPError as exc:
-            raise TokenEndpointError(
-                "OIDC token exchange failed"
-            ) from exc
+    expected_issuer = (
+        "https://login.microsoftonline.com/"
+        f"{tenant}/v2.0"
+    )
 
-        try:
-            payload = response.json()
+    return (
+        expected_issuer,
+        MICROSOFT_ENDPOINT_HOSTS,
+    )
 
-        except ValueError as exc:
-            raise InvalidTokenResponseError(
-                "OIDC token endpoint returned invalid JSON"
-            ) from exc
 
-        return validate_token_response(payload)
+# ---------------------------------------------------------
+# Endpoint Validation
+# ---------------------------------------------------------
+
+def _validate_endpoint_path(
+    field: str,
+    value: str,
+    *,
+    expected_issuer: str,
+) -> None:
+    """
+    Validate complete OIDC endpoint URLs.
+
+    Google:
+        Require exact trusted endpoints.
+
+    Microsoft:
+        Require exact tenant-specific endpoints.
+    """
 
     # -----------------------------------------------------
-    # ID Token Verification
+    # Google
     # -----------------------------------------------------
 
-    async def verify_id_token(
-        self,
-        *,
-        id_token: str,
-        nonce: str,
-    ) -> SocialIdentityClaims:
-        """
-        Provider-specific ID token verification.
-
-        Must be overridden by concrete providers.
-        """
-
-        raise IDTokenValidationError(
-            "OIDC ID token verification is not implemented"
-        )
-
-
-# ---------------------------------------------------------
-# Google OIDC Provider
-# ---------------------------------------------------------
-
-class GoogleOIDCProvider(OIDCProvider):
-    """Google OpenID Connect authentication provider."""
-
-    def __init__(self) -> None:
-
-        super().__init__(
-            client_id=os.getenv(
-                "GOOGLE_CLIENT_ID", ""
-            ),
-            client_secret=os.getenv(
-                "GOOGLE_CLIENT_SECRET", ""
-            ),
-            redirect_uri=os.getenv(
-                "GOOGLE_REDIRECT_URI", ""
-            ),
-            discovery_url=(
-                "https://accounts.google.com/"
-                ".well-known/openid-configuration"
-            ),
-            scopes="openid email profile",
-        )
-
-    @property
-    def provider_name(self) -> SocialProviderName:
-        return "google"
-
-
-# ---------------------------------------------------------
-# Microsoft Entra ID OIDC Provider
-# ---------------------------------------------------------
-
-class MicrosoftEntraOIDCProvider(OIDCProvider):
-    """Microsoft Entra ID OpenID Connect authentication provider."""
-
-    def __init__(self) -> None:
-
-        tenant = os.getenv(
-            "MICROSOFT_TENANT_ID",
-            "common",
-        )
-
-        discovery_url = (
-            f"https://login.microsoftonline.com/"
-            f"{tenant}/v2.0/.well-known/openid-configuration"
-        )
-
-        super().__init__(
-            client_id=os.getenv(
-                "MICROSOFT_CLIENT_ID", ""
-            ),
-            client_secret=os.getenv(
-                "MICROSOFT_CLIENT_SECRET", ""
-            ),
-            redirect_uri=os.getenv(
-                "MICROSOFT_REDIRECT_URI", ""
-            ),
-            discovery_url=discovery_url,
-            scopes="openid email profile",
-        )
-
-        self.tenant = tenant
-
-    @property
-    def provider_name(self) -> SocialProviderName:
-        return "microsoft"
+    if expected_issuer == GOOGLE_ISSUER
