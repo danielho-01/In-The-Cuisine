@@ -105,7 +105,7 @@ def _required_nonempty_string(
     field: str,
 ) -> str:
     value = payload.get(field)
-    if not isinstance(value, str) or not value:
+    if not isinstance(value, str) or not value.strip:
         raise InvalidTokenResponseError(
             f"Token response field {field!r} must be a non-empty string"
         )
@@ -170,7 +170,7 @@ class BaseOIDCProvider(ABC):
         raise NotImplementedError
 
     @abstractmethod
-    def get_authorization_url(
+    async def get_authorization_url(
         self,
         *,
         state: str,
@@ -178,9 +178,15 @@ class BaseOIDCProvider(ABC):
         code_verifier: str,
     ) -> str:
         """
-        Build the authorization URL with state, nonce, and a PKCE S256 challenge.
+        Build the authorization URL using lazily retrieved OIDC metadata.
 
-        Derive the challenge with pkce_s256_challenge(code_verifier).
+        Retrieve and validate discovery metadata asynchronously,
+        then construct the authorization URL with:
+            - state
+            - nonce
+            - PKCE S256 challenge
+
+        The discovery client should cache validated metadata.
         """
         raise NotImplementedError
 
