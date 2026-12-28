@@ -4,22 +4,17 @@
 Social authentication router for In The Cuisine.
 
 Supports:
-    - Google OpenID Connect
-    - Microsoft Entra ID
-    - Authorization Code Flow with PKCE
-    - OAuth state and nonce validation
-    - Social identity resolution and linking
-    - Redis-backed application sessions
-    - Secure authentication cookies
-    - Frontend redirects
-
-Application session management is delegated to AuthSessionService.
+- Google OpenID Connect & Microsoft Entra ID
+- Authorization Code Flow with PKCE & OIDC Nonce
+- Redis-backed atomic transaction state management
+- State-specific browser-binding cookie security
+- Secure account linking & session issuance
 """
 
 import logging
 import os
-
-from typing import Annotated
+import re
+from typing import Annotated, Optional
 from urllib.parse import urlencode
 
 from fastapi import (
@@ -30,62 +25,39 @@ from fastapi import (
     Request,
     status,
 )
-
 from fastapi.responses import RedirectResponse
-
-from sqlalchemy.exc import (
-    IntegrityError,
-    SQLAlchemyError,
-)
-
+from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
-
 from starlette.concurrency import run_in_threadpool
 
 from app.database import get_db
-
-from app.core.redis import redis_client
-
+from app.core.redis import async_redis_client
 from app.services.auth_session import (
     AuthSessionService,
     SessionCreationError,
     SessionStorageError,
 )
-
-from app.services.social_auth.base import (
-    SocialProviderName,
-    AuthenticationError,
-    generate_login_values,
-    validate_callback_state,
+from app.services.social_auth.oauth_flow import (
+    OAuthFlowService,
+    OAuthFlowError,
+    InvalidOAuthStateError,
+    MissingAuthorizationCodeError,
+    ProviderMismatchError,
 )
-
-from app.services.social_auth.providers import (
-    GoogleOIDCProvider,
-    MicrosoftEntraOIDCProvider,
-    BaseOIDCProvider,
-)
-
 from app.services.social_auth.linking import (
     authenticate_social_identity,
     SocialAccountConflictError,
 )
 
-
 logger = logging.getLogger(__name__)
-
-
-# ============================================================
-# Router
-# ============================================================
 
 router = APIRouter(
     prefix="/auth/social",
     tags=["Social Authentication"],
 )
 
-
 # ============================================================
-# Configuration
+# Configuration & Validation Patterns
 # ============================================================
 
 FRONTEND_URL = os.getenv(
@@ -93,504 +65,247 @@ FRONTEND_URL = os.getenv(
     "http://localhost:5173",
 ).rstrip("/")
 
-OAUTH_COOKIE_MAX_AGE = 300
+OAUTH_CALLBACK_BASE_URL = os.getenv(
+    "OAUTH_CALLBACK_BASE_URL",
+    "http://localhost:8000/auth/social/callback",
+).rstrip("/")
+
+SUPPORTED_PROVIDERS = {"google", "microsoft"}
+STATE_PATTERN = re.compile(r"^[A-Za-z0-9_-]{32,128}$")
 
 OAUTH_COOKIE_SECURE = (
-    os.getenv(
-        "OAUTH_COOKIE_SECURE",
-        "true",
-    ).lower() == "true"
+    os.getenv("OAUTH_COOKIE_SECURE", "true").lower() == "true"
 )
-
 OAUTH_COOKIE_SAMESITE = "lax"
+OAUTH_COOKIE_PATH = "/auth/social"
 
-OAUTH_COOKIE_PATH = "/"
-
-
-# ============================================================
-# Shared authentication session service
-# ============================================================
-
+# Shared session service
 auth_session_service = AuthSessionService(
-    redis_client=redis_client,
+    redis_client=async_redis_client,
     cookie_secure=OAUTH_COOKIE_SECURE,
 )
 
-
-# ============================================================
-# Provider dependency
-# ============================================================
-
-def get_social_provider(
-    provider: SocialProviderName,
-) -> BaseOIDCProvider:
-
-    if provider == "google":
-        return GoogleOIDCProvider()
-
-    if provider == "microsoft":
-        return MicrosoftEntraOIDCProvider()
-
-    raise HTTPException(
-        status_code=status.HTTP_400_BAD_REQUEST,
-        detail="Unsupported social authentication provider",
-    )
+def get_oauth_flow_service() -> OAuthFlowService:
+    return OAuthFlowService(redis_client=async_redis_client)
 
 
 # ============================================================
-# OIDC cookie helpers
+# Helper Functions
 # ============================================================
 
-def oauth_cookie_names(
-    provider: SocialProviderName,
-) -> tuple[str, str, str]:
-
-    return (
-        f"oauth_state_{provider}",
-        f"oauth_nonce_{provider}",
-        f"oauth_verifier_{provider}",
-    )
-
-
-def clear_oauth_cookies(
-    response: RedirectResponse,
-    provider: SocialProviderName,
-) -> None:
-
-    for cookie_name in oauth_cookie_names(provider):
-
-        response.delete_cookie(
-            key=cookie_name,
-            path=OAUTH_COOKIE_PATH,
-            httponly=True,
-            secure=OAUTH_COOKIE_SECURE,
-            samesite=OAUTH_COOKIE_SAMESITE,
-        )
-
-
-# ============================================================
-# Frontend redirect helpers
-# ============================================================
-
-def frontend_redirect(
-    path: str,
-    *,
-    error: str | None = None,
-) -> RedirectResponse:
-
+def frontend_redirect(path: str, *, error: Optional[str] = None) -> RedirectResponse:
     url = f"{FRONTEND_URL}{path}"
-
     if error:
-        url = (
-            f"{url}?"
-            f"{urlencode({'error': error})}"
+        url = f"{url}?{urlencode({'error': error})}"
+    return RedirectResponse(url=url, status_code=status.HTTP_303_SEE_OTHER)
+
+
+def clear_browser_binding_cookie(response: RedirectResponse, state: str) -> None:
+    response.delete_cookie(
+        key=f"oauth_browser_{state}",
+        path=OAUTH_COOKIE_PATH,
+        httponly=True,
+        secure=OAUTH_COOKIE_SECURE,
+        samesite=OAUTH_COOKIE_SAMESITE,
+    )
+
+
+# ============================================================
+# 1. Initiate OIDC Login Endpoint
+# ============================================================
+
+@router.get("/login/{provider}", summary="Initiate OIDC login redirect")
+async def initiate_social_login(
+    provider: str,
+    oauth_service: OAuthFlowService = Depends(get_oauth_flow_service),
+) -> RedirectResponse:
+    if provider not in SUPPORTED_PROVIDERS:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Unsupported social authentication provider.",
         )
 
-    return RedirectResponse(
-        url=url,
-        status_code=status.HTTP_303_SEE_OTHER,
-    )
-
-
-def error_redirect(
-    provider: SocialProviderName,
-    error_code: str,
-) -> RedirectResponse:
-
-    response = frontend_redirect(
-        "/login",
-        error=error_code,
-    )
-
-    clear_oauth_cookies(
-        response,
-        provider,
-    )
-
-    return response
-
-
-# ============================================================
-# Initiate OIDC login
-# ============================================================
-
-@router.get(
-    "/{provider}/login",
-    summary="Initiate OIDC login redirect",
-)
-async def social_login_redirect(
-    provider: SocialProviderName,
-    social_provider: Annotated[
-        BaseOIDCProvider,
-        Depends(get_social_provider),
-    ],
-) -> RedirectResponse:
-
-    state, nonce, code_verifier = generate_login_values()
+    redirect_uri = f"{OAUTH_CALLBACK_BASE_URL}/{provider}"
 
     try:
-
-        authorization_url = (
-            await social_provider.get_authorization_url(
-                state=state,
-                nonce=nonce,
-                code_verifier=code_verifier,
-            )
+        flow_data = await oauth_service.get_authorization_endpoint_data(
+            provider_name=provider,
+            redirect_uri=redirect_uri,
         )
-
     except Exception:
-
-        logger.exception(
-            "Failed to generate OIDC authorization URL"
-        )
-
+        logger.exception("Failed to generate OIDC authorization endpoint data.")
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="Social authentication is unavailable",
+            detail="Social authentication is currently unavailable.",
         )
 
-    response = RedirectResponse(
-        url=authorization_url,
-        status_code=status.HTTP_303_SEE_OTHER,
+    state = flow_data["state"]
+    browser_secret = flow_data["browser_secret"]
+
+    redirect_response = RedirectResponse(
+        url=flow_data["auth_url"],
+        status_code=status.HTTP_302_FOUND,
     )
 
-    state_cookie, nonce_cookie, verifier_cookie = (
-        oauth_cookie_names(provider)
+    # Set state-bound browser cookie to prevent session swapping / login CSRF
+    redirect_response.set_cookie(
+        key=f"oauth_browser_{state}",
+        value=browser_secret,
+        httponly=True,
+        secure=OAUTH_COOKIE_SECURE,
+        samesite=OAUTH_COOKIE_SAMESITE,
+        max_age=600,
+        path=OAUTH_COOKIE_PATH,
     )
 
-    cookie_settings = {
-        "max_age": OAUTH_COOKIE_MAX_AGE,
-        "httponly": True,
-        "secure": OAUTH_COOKIE_SECURE,
-        "samesite": OAUTH_COOKIE_SAMESITE,
-        "path": OAUTH_COOKIE_PATH,
-    }
-
-    response.set_cookie(
-        key=state_cookie,
-        value=state,
-        **cookie_settings,
-    )
-
-    response.set_cookie(
-        key=nonce_cookie,
-        value=nonce,
-        **cookie_settings,
-    )
-
-    response.set_cookie(
-        key=verifier_cookie,
-        value=code_verifier,
-        **cookie_settings,
-    )
-
-    return response
+    return redirect_response
 
 
 # ============================================================
-# OIDC callback
+# 2. OIDC Callback Endpoint
 # ============================================================
 
-@router.get(
-    "/{provider}/callback",
-    summary="Handle OIDC provider callback",
-)
+@router.get("/callback/{provider}", summary="Handle OIDC provider callback")
 async def social_login_callback(
-    provider: SocialProviderName,
+    provider: str,
     request: Request,
-    db: Annotated[
-        AsyncSession,
-        Depends(get_db),
-    ],
-    social_provider: Annotated[
-        BaseOIDCProvider,
-        Depends(get_social_provider),
-    ],
-    code: str | None = Query(
-        default=None,
-    ),
-    returned_state: str | None = Query(
-        default=None,
-        alias="state",
-    ),
-    error: str | None = Query(
-        default=None,
-    ),
+    db: Annotated[AsyncSession, Depends(get_db)],
+    code: Optional[str] = Query(default=None),
+    returned_state: Optional[str] = Query(default=None, alias="state"),
+    error: Optional[str] = Query(default=None),
+    oauth_service: OAuthFlowService = Depends(get_oauth_flow_service),
 ) -> RedirectResponse:
+    if provider not in SUPPORTED_PROVIDERS:
+        res = frontend_redirect("/login", error="unsupported_provider")
+        if returned_state and STATE_PATTERN.fullmatch(returned_state):
+            clear_browser_binding_cookie(res, returned_state)
+        return res
 
-    # --------------------------------------------------------
-    # 1. Retrieve OIDC transaction cookies
-    # --------------------------------------------------------
-
-    state_cookie, nonce_cookie, verifier_cookie = (
-        oauth_cookie_names(provider)
-    )
-
-    stored_state = request.cookies.get(
-        state_cookie
-    )
-
-    stored_nonce = request.cookies.get(
-        nonce_cookie
-    )
-
-    stored_verifier = request.cookies.get(
-        verifier_cookie
-    )
-
-    if (
-        not stored_state
-        or not stored_nonce
-        or not stored_verifier
-    ):
-
-        return error_redirect(
-            provider,
-            "expired_session",
-        )
-
-    # --------------------------------------------------------
-    # 2. Validate callback state
-    # --------------------------------------------------------
-
-    if not returned_state:
-
-        return error_redirect(
-            provider,
-            "missing_state",
-        )
-
-    try:
-
-        validate_callback_state(
-            expected_state=stored_state,
-            returned_state=returned_state,
-        )
-
-    except AuthenticationError:
-
-        logger.warning(
-            "OIDC callback state validation failed"
-        )
-
-        return error_redirect(
-            provider,
-            "state_mismatch",
-        )
-
-    # --------------------------------------------------------
-    # 3. Handle provider errors
-    # --------------------------------------------------------
-
+    # If provider returns an error, invalidate Redis transaction and clear cookie
     if error:
+        if returned_state and STATE_PATTERN.fullmatch(returned_state):
+            await async_redis_client.delete(f"oauth_txn:{returned_state}")
+        mapped_error = "access_denied" if error == "access_denied" else "provider_error"
+        res = frontend_redirect("/login", error=mapped_error)
+        if returned_state and STATE_PATTERN.fullmatch(returned_state):
+            clear_browser_binding_cookie(res, returned_state)
+        return res
 
-        mapped_error = (
-            "access_denied"
-            if error == "access_denied"
-            else "provider_error"
-        )
+    if not code or not returned_state:
+        res = frontend_redirect("/login", error="invalid_callback_parameters")
+        if returned_state and STATE_PATTERN.fullmatch(returned_state):
+            clear_browser_binding_cookie(res, returned_state)
+        return res
 
-        return error_redirect(
-            provider,
-            mapped_error,
-        )
+    # Validate state format before using it in cookie names or Redis keys
+    if not STATE_PATTERN.fullmatch(returned_state):
+        return frontend_redirect("/login", error="invalid_state")
 
-    if not code:
+    # 1. Retrieve state-specific browser secret cookie
+    cookie_name = f"oauth_browser_{returned_state}"
+    browser_secret = request.cookies.get(cookie_name)
 
-        return error_redirect(
-            provider,
-            "missing_code",
-        )
+    if not browser_secret:
+        logger.warning("Missing browser-binding cookie during social callback.")
+        res = frontend_redirect("/login", error="expired_session")
+        clear_browser_binding_cookie(res, returned_state)
+        return res
 
-    # --------------------------------------------------------
-    # 4. Exchange authorization code
-    # --------------------------------------------------------
+    redirect_uri = f"{OAUTH_CALLBACK_BASE_URL}/{provider}"
 
+    # 2. Validate transaction, consume atomically (GETDEL), and verify claims
     try:
-
-        token_response = (
-            await social_provider.exchange_code_for_tokens(
-                code=code,
-                code_verifier=stored_verifier,
-            )
+        social_user, _expected_nonce = await oauth_service.handle_provider_callback(
+            provider_name=provider,
+            code=code,
+            state=returned_state,
+            redirect_uri=redirect_uri,
+            browser_secret=browser_secret,
         )
-
-    except AuthenticationError:
-
-        logger.warning(
-            "OIDC authorization code exchange failed"
-        )
-
-        return error_redirect(
-            provider,
-            "token_exchange_failed",
-        )
-
-    # --------------------------------------------------------
-    # 5. Validate ID token response
-    # --------------------------------------------------------
-
-    id_token = token_response.get(
-        "id_token"
-    )
-
-    if (
-        not isinstance(id_token, str)
-        or not id_token
+    except (
+        OAuthFlowError,
+        InvalidOAuthStateError,
+        MissingAuthorizationCodeError,
+        ProviderMismatchError,
     ):
+        logger.warning("OAuth flow validation or token exchange failed", exc_info=True)
+        res = frontend_redirect("/login", error="authentication_failed")
+        clear_browser_binding_cookie(res, returned_state)
+        return res
+    except Exception:
+        logger.exception("Unexpected error during social callback handling")
+        res = frontend_redirect("/login", error="server_error")
+        clear_browser_binding_cookie(res, returned_state)
+        return res
 
-        logger.warning(
-            "OIDC token response missing ID token"
-        )
-
-        return error_redirect(
-            provider,
-            "invalid_token_response",
-        )
-
-    # --------------------------------------------------------
-    # 6. Verify ID token
-    # --------------------------------------------------------
-
+    # 3. Resolve social identity and securely link accounts
     try:
-
-        claims = (
-            await social_provider.verify_id_token(
-                id_token=id_token,
-                nonce=stored_nonce,
-            )
-        )
-
-    except AuthenticationError:
-
-        logger.warning(
-            "OIDC ID token verification failed"
-        )
-
-        return error_redirect(
-            provider,
-            "token_verification_failed",
-        )
-
-    # --------------------------------------------------------
-    # 7. Resolve social identity and commit database changes
-    # --------------------------------------------------------
-
-    try:
-
         customer_name = (
-            claims.email.split("@", 1)[0]
-            if claims.email
+            social_user.email.split("@", 1)[0]
+            if social_user.email
             else "Customer"
         )
 
         user = await authenticate_social_identity(
             db,
             provider=provider,
-            claims=claims,
+            claims=social_user,
             customer_name=customer_name,
         )
 
-        await db.flush()
+        res_flush = db.flush()
+        if hasattr(res_flush, "__await__"):
+            await res_flush
 
-        # Capture ID before commit to avoid expired ORM attributes.
         user_id = int(user.id)
 
-        await db.commit()
+        res_commit = db.commit()
+        if hasattr(res_commit, "__await__"):
+            await res_commit
 
-    except SocialAccountConflictError:
-
-        await db.rollback()
-
-        return error_redirect(
-            provider,
-            "account_conflict",
-        )
-
+    except (SocialAccountConflictError, ValueError):
+        res_rb = db.rollback()
+        if hasattr(res_rb, "__await__"):
+            await res_rb
+        res = frontend_redirect("/login", error="account_conflict")
+        clear_browser_binding_cookie(res, returned_state)
+        return res
     except IntegrityError:
-
-        await db.rollback()
-
-        logger.warning(
-            "Database integrity conflict during social authentication"
-        )
-
-        return error_redirect(
-            provider,
-            "database_conflict",
-        )
-
+        res_rb = db.rollback()
+        if hasattr(res_rb, "__await__"):
+            await res_rb
+        logger.warning("Database integrity conflict during social authentication linking.")
+        res = frontend_redirect("/login", error="database_conflict")
+        clear_browser_binding_cookie(res, returned_state)
+        return res
     except SQLAlchemyError:
+        res_rb = db.rollback()
+        if hasattr(res_rb, "__await__"):
+            await res_rb
+        logger.exception("Database error during social authentication.")
+        res = frontend_redirect("/login", error="database_error")
+        clear_browser_binding_cookie(res, returned_state)
+        return res
 
-        await db.rollback()
-
-        logger.exception(
-            "Database error during social authentication"
-        )
-
-        return error_redirect(
-            provider,
-            "database_error",
-        )
-
-    except AuthenticationError:
-
-        await db.rollback()
-
-        return error_redirect(
-            provider,
-            "authentication_failed",
-        )
-
-    # --------------------------------------------------------
-    # 8. Establish Redis-backed application session
-    # --------------------------------------------------------
-
+    # 4. Establish Redis-backed application session with distinct exception handlers
     try:
-
         session = await run_in_threadpool(
             auth_session_service.issue_user_session,
             user_id=user_id,
         )
 
-    except (
-        SessionCreationError,
-        SessionStorageError,
-    ):
+        response = frontend_redirect("/dashboard")
+        auth_session_service.attach_session_cookies(response, session)
+        clear_browser_binding_cookie(response, returned_state)
+        return response
 
-        logger.exception(
-            "Failed to establish social authentication session"
-        )
-
-        return error_redirect(
-            provider,
-            "session_creation_failed",
-        )
-
-    # --------------------------------------------------------
-    # 9. Redirect to frontend
-    # --------------------------------------------------------
-
-    response = frontend_redirect(
-        "/dashboard",
-    )
-
-    # --------------------------------------------------------
-    # 10. Attach application authentication cookies
-    # --------------------------------------------------------
-
-    auth_session_service.attach_session_cookies(
-        response,
-        session,
-    )
-
-    # --------------------------------------------------------
-    # 11. Remove temporary OIDC cookies
-    # --------------------------------------------------------
-
-    clear_oauth_cookies(
-        response,
-        provider,
-    )
-
-    return response
+    except (SessionCreationError, SessionStorageError):
+        logger.exception("Expected session creation or storage failure.")
+        res = frontend_redirect("/login", error="session_creation_failed")
+        clear_browser_binding_cookie(res, returned_state)
+        return res
+    except Exception:
+        logger.exception("Unexpected social authentication session failure.")
+        res = frontend_redirect("/login", error="server_error")
+        clear_browser_binding_cookie(res, returned_state)
+        return res

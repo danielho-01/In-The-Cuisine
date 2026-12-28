@@ -1,5 +1,7 @@
-import os
+# backend/app/services/social_auth/providers.py
 
+import os
+from typing import Dict, Any, Optional
 from urllib.parse import urlencode
 
 import httpx
@@ -28,6 +30,10 @@ from .verifier import (
 )
 
 
+# Compatibility alias for services expecting SocialUser
+SocialUser = SocialIdentityClaims
+
+
 # ---------------------------------------------------------
 # Shared OIDC Provider
 # ---------------------------------------------------------
@@ -37,21 +43,13 @@ class OIDCProvider(BaseOIDCProvider):
     Shared implementation for OIDC authentication providers.
 
     Responsibilities:
-        - Validate provider configuration
-        - Retrieve OIDC metadata asynchronously
-        - Generate authorization URLs
-        - Implement PKCE S256
-        - Exchange authorization codes
-        - Validate token endpoint responses
-        - Delegate ID token verification
-
-    Concrete providers configure:
-        - Provider name
-        - Client credentials
-        - Redirect URI
-        - Discovery URL
-        - Expected issuer
-        - OAuth scopes
+    - Validate provider configuration
+    - Retrieve OIDC metadata asynchronously
+    - Generate authorization URLs
+    - Implement PKCE S256
+    - Exchange authorization codes
+    - Validate token endpoint responses
+    - Delegate ID token verification
     """
 
     def __init__(
@@ -127,12 +125,6 @@ class OIDCProvider(BaseOIDCProvider):
     ) -> str:
         """
         Generate an authorization URL using lazy OIDC discovery.
-
-        Includes:
-            - Authorization code flow
-            - State
-            - Nonce
-            - PKCE S256 challenge
         """
 
         if not isinstance(state, str) or not state:
@@ -186,11 +178,6 @@ class OIDCProvider(BaseOIDCProvider):
     ) -> OIDCTokenResponse:
         """
         Exchange an authorization code for OIDC tokens.
-
-        The token endpoint response is validated before
-        being returned.
-
-        ID token verification is performed separately.
         """
 
         if not isinstance(code, str) or not code.strip():
@@ -267,12 +254,6 @@ class OIDCProvider(BaseOIDCProvider):
     ) -> SocialIdentityClaims:
         """
         Verify the provider's ID token.
-
-        Delegates cryptographic and claim validation
-        to the shared verifier.
-
-        Identity claims are returned only after
-        successful verification.
         """
 
         return await verify_oidc_id_token(
@@ -290,28 +271,13 @@ class OIDCProvider(BaseOIDCProvider):
 # ---------------------------------------------------------
 
 class GoogleOIDCProvider(OIDCProvider):
-    """
-    Google OpenID Connect authentication provider.
-
-    Uses:
-        - Google OIDC discovery
-        - Authorization code flow
-        - PKCE S256
-        - RS256 ID token verification
-    """
+    """Google OpenID Connect authentication provider."""
 
     def __init__(self) -> None:
-
         super().__init__(
-            client_id=os.getenv(
-                "GOOGLE_CLIENT_ID", ""
-            ),
-            client_secret=os.getenv(
-                "GOOGLE_CLIENT_SECRET", ""
-            ),
-            redirect_uri=os.getenv(
-                "GOOGLE_REDIRECT_URI", ""
-            ),
+            client_id=os.getenv("GOOGLE_CLIENT_ID", ""),
+            client_secret=os.getenv("GOOGLE_CLIENT_SECRET", ""),
+            redirect_uri=os.getenv("GOOGLE_REDIRECT_URI", ""),
             discovery_url=GOOGLE_DISCOVERY_URL,
             expected_issuer=GOOGLE_ISSUER,
             scopes="openid email profile",
@@ -327,40 +293,20 @@ class GoogleOIDCProvider(OIDCProvider):
 # ---------------------------------------------------------
 
 class MicrosoftEntraOIDCProvider(OIDCProvider):
-    """
-    Microsoft Entra ID OpenID Connect provider.
-
-    Current implementation:
-        - Tenant-specific Microsoft authentication
-        - Authorization code flow
-        - PKCE S256
-        - RS256 ID token verification
-
-    Multitenant and personal Microsoft account support
-    require additional issuer validation.
-    """
+    """Microsoft Entra ID OpenID Connect provider."""
 
     def __init__(self) -> None:
-
-        # -------------------------------------------------
-        # Tenant configuration
-        # -------------------------------------------------
-
-        tenant = os.getenv(
-            "MICROSOFT_TENANT_ID", ""
-        )
+        tenant = os.getenv("MICROSOFT_TENANT_ID", "")
 
         if not tenant:
             raise ValueError(
                 "MICROSOFT_TENANT_ID is required"
             )
 
-        # Validate and normalize tenant UUID.
         expected_issuer = microsoft_expected_issuer(
             tenant
         )
 
-        # Extract normalized tenant identifier.
         normalized_tenant = (
             expected_issuer
             .removeprefix(
@@ -375,20 +321,10 @@ class MicrosoftEntraOIDCProvider(OIDCProvider):
             ".well-known/openid-configuration"
         )
 
-        # -------------------------------------------------
-        # Shared provider initialization
-        # -------------------------------------------------
-
         super().__init__(
-            client_id=os.getenv(
-                "MICROSOFT_CLIENT_ID", ""
-            ),
-            client_secret=os.getenv(
-                "MICROSOFT_CLIENT_SECRET", ""
-            ),
-            redirect_uri=os.getenv(
-                "MICROSOFT_REDIRECT_URI", ""
-            ),
+            client_id=os.getenv("MICROSOFT_CLIENT_ID", ""),
+            client_secret=os.getenv("MICROSOFT_CLIENT_SECRET", ""),
+            redirect_uri=os.getenv("MICROSOFT_REDIRECT_URI", ""),
             discovery_url=discovery_url,
             expected_issuer=expected_issuer,
             scopes="openid email profile",
@@ -399,3 +335,17 @@ class MicrosoftEntraOIDCProvider(OIDCProvider):
     @property
     def provider_name(self) -> SocialProviderName:
         return "microsoft"
+
+
+# ---------------------------------------------------------
+# Provider Adapter Factory
+# ---------------------------------------------------------
+
+def get_provider_adapter(provider_name: str) -> BaseOIDCProvider:
+    """Factory function to retrieve the correct OIDC provider adapter."""
+    if provider_name == "google":
+        return GoogleOIDCProvider()
+    elif provider_name == "microsoft":
+        return MicrosoftEntraOIDCProvider()
+    else:
+        raise ValueError(f"Unsupported social authentication provider: '{provider_name}'")
