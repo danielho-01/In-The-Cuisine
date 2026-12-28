@@ -1,19 +1,32 @@
-import os
-import uuid
+# backend/app/routers/auth.py
+
+"""
+Authentication router for In The Cuisine.
+
+Responsibilities:
+    - Customer registration
+    - Password authentication
+    - Current user retrieval
+    - Refresh-token endpoint
+    - Logout endpoint
+
+Session management is delegated to AuthSessionService.
+
+Redis connection management belongs to app.core.redis.
+Cryptographic operations belong to app.core.security.
+"""
+
 import logging
-
-from datetime import timedelta
-
-import redis
+import os
 
 from fastapi import (
     APIRouter,
     Depends,
     HTTPException,
-    status,
     Request,
     Response,
     Cookie,
+    status,
 )
 
 from sqlalchemy.exc import (
@@ -23,17 +36,24 @@ from sqlalchemy.exc import (
 
 from sqlalchemy.orm import Session
 
+from redis.exceptions import RedisError
+
 from app.core.roles import UserRole
+from app.core.redis import redis_client
 from app.core.rate_limit import check_rate_limit
 from app.core.dependencies import get_current_user
 
 from app.core.security import (
     hash_password,
     verify_password,
-    create_access_token,
-    generate_refresh_token,
     hash_token,
-    REFRESH_TOKEN_EXPIRE_DAYS,
+)
+
+from app.services.auth_session import (
+    AuthSessionService,
+    SessionCreationError,
+    InvalidRefreshTokenError,
+    SessionStorageError,
 )
 
 from app.database import get_db
@@ -48,7 +68,16 @@ from app.schemas.auth import (
 from app.schemas.user import UserResponse
 
 
+# ============================================================
+# Logging
+# ============================================================
+
 logger = logging.getLogger(__name__)
+
+
+# ============================================================
+# Router
+# ============================================================
 
 router = APIRouter(
     prefix="/auth",
@@ -56,116 +85,110 @@ router = APIRouter(
 )
 
 
-# -----------------------------------------
-# Redis Configuration
-# -----------------------------------------
-
-REDIS_URL = os.getenv(
-    "REDIS_URL",
-    "redis://localhost:6379/0",
-)
-
-redis_client = redis.Redis.from_url(
-    REDIS_URL,
-    decode_responses=True,
-    socket_connect_timeout=2,
-    socket_timeout=2,
-)
-
-REFRESH_TOKEN_TTL = (
-    REFRESH_TOKEN_EXPIRE_DAYS * 24 * 60 * 60
-)
+# ============================================================
+# Configuration
+# ============================================================
 
 COOKIE_SECURE = (
-    os.getenv("COOKIE_SECURE", "false").lower()
-    == "true"
+    os.getenv("COOKIE_SECURE", "false").lower() == "true"
 )
 
 
-# -----------------------------------------
-# Atomic Refresh Token Rotation
-# -----------------------------------------
+# ============================================================
+# Shared authentication session service
+# ============================================================
 
-ROTATE_REFRESH_TOKEN_SCRIPT = """
-local old_key = KEYS[1]
-local new_key = KEYS[2]
-
-local expected_user_id = ARGV[1]
-local ttl = tonumber(ARGV[2])
-
-local user_id = redis.call(
-    "HGET",
-    old_key,
-    "user_id"
+auth_session_service = AuthSessionService(
+    redis_client=redis_client,
+    cookie_secure=COOKIE_SECURE,
+    cookie_samesite="lax",
+    cookie_path="/",
+    access_cookie=False,
 )
 
-if not user_id then
-    return 0
-end
 
-if user_id ~= expected_user_id then
-    return 0
-end
+# ============================================================
+# Refresh-session lookup
+# ============================================================
 
-local family_id = redis.call(
-    "HGET",
-    old_key,
-    "family_id"
-)
+def get_refresh_session_user_id(
+    raw_refresh_token: str,
+) -> int:
+    """
+    Resolve the user ID associated with a refresh token.
 
-if not family_id then
-    return 0
-end
+    This function reads the existing Redis session record.
 
-if redis.call("EXISTS", new_key) == 1 then
-    return 0
-end
+    The AuthSessionService performs the final atomic validation
+    during rotation or revocation.
+    """
 
-redis.call(
-    "HSET",
-    new_key,
-    "user_id", user_id,
-    "family_id", family_id,
-    "revoked", "false"
-)
+    if not raw_refresh_token:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Refresh token missing",
+        )
 
-redis.call(
-    "EXPIRE",
-    new_key,
-    ttl
-)
+    token_hash = hash_token(raw_refresh_token)
 
-redis.call(
-    "DEL",
-    old_key
-)
+    session_key = f"refresh_token:{token_hash}"
 
-return 1
-"""
+    try:
+        session_data = redis_client.hgetall(
+            session_key
+        )
+
+    except RedisError as exc:
+        logger.exception(
+            "Unable to read refresh session"
+        )
+
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Authentication service unavailable",
+        ) from exc
+
+    if not session_data:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid or expired refresh token",
+        )
+
+    if session_data.get("revoked") != "false":
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Refresh token revoked",
+        )
+
+    if not session_data.get("family_id"):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid refresh session",
+        )
+
+    try:
+        user_id = int(
+            session_data["user_id"]
+        )
+
+    except (KeyError, TypeError, ValueError) as exc:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid refresh session",
+        ) from exc
+
+    if user_id <= 0:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid refresh session",
+        )
+
+    return user_id
 
 
-# -----------------------------------------
-# Cookie Helper
-# -----------------------------------------
-
-def set_refresh_cookie(
-    response: Response,
-    token: str,
-) -> None:
-    response.set_cookie(
-        key="refresh_token",
-        value=token,
-        httponly=True,
-        secure=COOKIE_SECURE,
-        samesite="lax",
-        max_age=REFRESH_TOKEN_TTL,
-        path="/",
-    )
-
-
-# -----------------------------------------
+# ============================================================
 # Register
-# -----------------------------------------
+# ============================================================
 
 @router.post(
     "/register",
@@ -176,11 +199,17 @@ def register(
     data: UserRegister,
     db: Session = Depends(get_db),
 ):
+    """
+    Register a new customer account.
+    """
+
     email = str(data.email).strip().lower()
 
     existing_user = (
         db.query(User)
-        .filter(User.email == email)
+        .filter(
+            User.email == email
+        )
         .first()
     )
 
@@ -202,32 +231,37 @@ def register(
 
     try:
         db.add(user)
+
         db.commit()
 
-    except IntegrityError:
+        db.refresh(user)
+
+    except IntegrityError as exc:
         db.rollback()
 
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail="Registration conflicts with existing data",
-        )
+        ) from exc
 
-    except SQLAlchemyError:
+    except SQLAlchemyError as exc:
         db.rollback()
+
+        logger.exception(
+            "Database error during registration"
+        )
 
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="Unable to register user",
-        )
-
-    db.refresh(user)
+        ) from exc
 
     return user
 
 
-# -----------------------------------------
+# ============================================================
 # Login
-# -----------------------------------------
+# ============================================================
 
 @router.post(
     "/login",
@@ -239,12 +273,30 @@ def login(
     response: Response,
     db: Session = Depends(get_db),
 ):
+    """
+    Authenticate a customer using email and password.
+
+    On success:
+        - Issue an access JWT.
+        - Create a Redis-backed refresh session.
+        - Set the HttpOnly refresh cookie.
+        - Return the existing LoginResponse structure.
+    """
+
     email = str(data.email).strip().lower()
+
+    # --------------------------------------------------------
+    # 1. Rate limiting
+    # --------------------------------------------------------
 
     check_rate_limit(
         request=request,
         identifier=email,
     )
+
+    # --------------------------------------------------------
+    # 2. Retrieve active user
+    # --------------------------------------------------------
 
     user = (
         db.query(User)
@@ -261,6 +313,10 @@ def login(
             detail="Invalid credentials",
         )
 
+    # --------------------------------------------------------
+    # 3. Verify password
+    # --------------------------------------------------------
+
     if not verify_password(
         data.password,
         user.hashed_password,
@@ -270,64 +326,52 @@ def login(
             detail="Invalid credentials",
         )
 
-    access_token = create_access_token(
-        user.id
-    )
-
-    raw_refresh, refresh_hash = (
-        generate_refresh_token()
-    )
-
-    family_id = str(uuid.uuid4())
-
-    session_key = (
-        f"refresh_token:{refresh_hash}"
-    )
+    # --------------------------------------------------------
+    # 4. Establish application session
+    # --------------------------------------------------------
 
     try:
-        with redis_client.pipeline() as pipe:
-            pipe.hset(
-                session_key,
-                mapping={
-                    "user_id": str(user.id),
-                    "family_id": family_id,
-                    "revoked": "false",
-                },
-            )
+        session = auth_session_service.issue_user_session(
+            user_id=user.id,
+        )
 
-            pipe.expire(
-                session_key,
-                REFRESH_TOKEN_TTL,
-            )
-
-            pipe.execute()
-
-    except redis.RedisError:
+    except (
+        SessionCreationError,
+        SessionStorageError,
+    ) as exc:
         logger.exception(
-            "Unable to create refresh session"
+            "Unable to establish login session"
         )
 
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="Authentication service unavailable",
-        )
+        ) from exc
 
-    set_refresh_cookie(
+    # --------------------------------------------------------
+    # 5. Attach authentication cookies
+    # --------------------------------------------------------
+
+    auth_session_service.attach_session_cookies(
         response,
-        raw_refresh,
+        session,
     )
+
+    # --------------------------------------------------------
+    # 6. Return existing login response
+    # --------------------------------------------------------
 
     return {
         "message": "Login successful",
-        "access_token": access_token,
+        "access_token": session.access_token,
         "token_type": "bearer",
         "user": user,
     }
 
 
-# -----------------------------------------
+# ============================================================
 # Current User
-# -----------------------------------------
+# ============================================================
 
 @router.get(
     "/me",
@@ -338,12 +382,16 @@ def get_me(
         get_current_user
     ),
 ):
+    """
+    Return the currently authenticated user.
+    """
+
     return current_user
 
 
-# -----------------------------------------
+# ============================================================
 # Refresh Token
-# -----------------------------------------
+# ============================================================
 
 @router.post("/refresh")
 def refresh_token(
@@ -354,49 +402,35 @@ def refresh_token(
     ),
     db: Session = Depends(get_db),
 ):
+    """
+    Rotate the refresh token atomically.
+
+    The old token becomes invalid immediately after rotation.
+
+    The replacement token retains the existing token family.
+    """
+
+    # --------------------------------------------------------
+    # 1. Validate cookie
+    # --------------------------------------------------------
+
     if not refresh_token:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Refresh token missing",
         )
 
-    token_hash = hash_token(refresh_token)
+    # --------------------------------------------------------
+    # 2. Resolve user from Redis session
+    # --------------------------------------------------------
 
-    session_key = (
-        f"refresh_token:{token_hash}"
+    user_id = get_refresh_session_user_id(
+        refresh_token
     )
 
-    try:
-        session_data = redis_client.hgetall(
-            session_key
-        )
-
-    except redis.RedisError:
-        logger.exception(
-            "Unable to read refresh session"
-        )
-
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="Authentication service unavailable",
-        )
-
-    if not session_data:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Invalid or expired refresh token",
-        )
-
-    try:
-        user_id = int(
-            session_data["user_id"]
-        )
-
-    except (KeyError, TypeError, ValueError):
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Invalid refresh session",
-        )
+    # --------------------------------------------------------
+    # 3. Verify user still exists and is active
+    # --------------------------------------------------------
 
     user = (
         db.query(User)
@@ -413,25 +447,33 @@ def refresh_token(
             detail="User no longer active",
         )
 
-    new_raw_refresh, new_refresh_hash = (
-        generate_refresh_token()
-    )
-
-    new_session_key = (
-        f"refresh_token:{new_refresh_hash}"
-    )
+    # --------------------------------------------------------
+    # 4. Atomically rotate refresh token
+    # --------------------------------------------------------
 
     try:
-        rotated = redis_client.eval(
-            ROTATE_REFRESH_TOKEN_SCRIPT,
-            2,
-            session_key,
-            new_session_key,
-            str(user.id),
-            REFRESH_TOKEN_TTL,
+        session = auth_session_service.rotate_refresh_token(
+            raw_refresh_token=refresh_token,
+            user_id=user.id,
         )
 
-    except redis.RedisError:
+    except InvalidRefreshTokenError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid or expired refresh token",
+        ) from exc
+
+    except SessionCreationError as exc:
+        logger.exception(
+            "Unable to generate replacement refresh session"
+        )
+
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Authentication service unavailable",
+        ) from exc
+
+    except SessionStorageError as exc:
         logger.exception(
             "Unable to rotate refresh token"
         )
@@ -439,32 +481,30 @@ def refresh_token(
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="Authentication service unavailable",
-        )
+        ) from exc
 
-    if int(rotated) != 1:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Invalid or expired refresh token",
-        )
+    # --------------------------------------------------------
+    # 5. Attach rotated refresh cookie
+    # --------------------------------------------------------
 
-    new_access_token = create_access_token(
-        user.id
-    )
-
-    set_refresh_cookie(
+    auth_session_service.attach_session_cookies(
         response,
-        new_raw_refresh,
+        session,
     )
+
+    # --------------------------------------------------------
+    # 6. Return replacement access token
+    # --------------------------------------------------------
 
     return {
-        "access_token": new_access_token,
+        "access_token": session.access_token,
         "token_type": "bearer",
     }
 
 
-# -----------------------------------------
+# ============================================================
 # Logout
-# -----------------------------------------
+# ============================================================
 
 @router.post("/logout")
 def logout(
@@ -474,30 +514,61 @@ def logout(
         alias="refresh_token",
     ),
 ):
+    """
+    Log out the current browser session.
+
+    Revokes the refresh token and clears authentication cookies.
+
+    Missing or previously revoked refresh tokens are treated
+    as already logged out.
+    """
+
+    # --------------------------------------------------------
+    # 1. Revoke existing refresh session
+    # --------------------------------------------------------
+
     if refresh_token:
-        token_hash = hash_token(
-            refresh_token
-        )
 
         try:
-            redis_client.delete(
-                f"refresh_token:{token_hash}"
+            user_id = get_refresh_session_user_id(
+                refresh_token
             )
 
-        except redis.RedisError:
-            logger.exception(
-                "Unable to revoke refresh token"
-            )
+        except HTTPException as exc:
+            if exc.status_code == status.HTTP_401_UNAUTHORIZED:
+                user_id = None
+            else:
+                raise
 
-            raise HTTPException(
-                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-                detail="Authentication service unavailable",
-            )
+        if user_id is not None:
 
-    response.delete_cookie(
-        key="refresh_token",
-        path="/",
+            try:
+                auth_session_service.revoke_refresh_token(
+                    raw_refresh_token=refresh_token,
+                    user_id=user_id,
+                )
+
+            except SessionStorageError as exc:
+                logger.exception(
+                    "Unable to revoke refresh session"
+                )
+
+                raise HTTPException(
+                    status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                    detail="Authentication service unavailable",
+                ) from exc
+
+    # --------------------------------------------------------
+    # 2. Clear authentication cookies
+    # --------------------------------------------------------
+
+    auth_session_service.clear_session_cookies(
+        response,
     )
+
+    # --------------------------------------------------------
+    # 3. Return logout response
+    # --------------------------------------------------------
 
     return {
         "message": "Logged out successfully"
