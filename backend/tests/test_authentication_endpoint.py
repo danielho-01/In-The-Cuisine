@@ -187,8 +187,8 @@ def test_login_with_incorrect_password_returns_401(
     client,
     mock_db,
     test_user,
+    bypass_login_rate_limit,
 ):
-
     mock_user_query(mock_db, test_user)
 
     response = client.post(
@@ -213,6 +213,7 @@ def test_login_with_incorrect_password_returns_401(
 def test_login_with_unknown_email_returns_401(
     client,
     mock_db,
+    bypass_login_rate_limit,
 ):
 
     mock_user_query(mock_db, None)
@@ -236,6 +237,7 @@ def test_sso_user_cannot_login_with_password(
     client,
     mock_db,
     test_user,
+    bypass_login_rate_limit,
 ):
 
     test_user.hashed_password = None

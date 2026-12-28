@@ -117,6 +117,7 @@ def test_duplicate_registration(
 def test_deleted_user_cannot_login(
     integration_client,
     integration_db,
+    bypass_login_rate_limit,
 ):
 
     response = register_user(
