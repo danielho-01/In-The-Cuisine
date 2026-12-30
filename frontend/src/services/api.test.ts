@@ -1,3 +1,4 @@
+// frontend\src\services\api.test.ts
 import {
   beforeEach,
   afterEach,
@@ -7,6 +8,7 @@ import {
   vi,
 } from 'vitest';
 import { AxiosHeaders } from 'axios';
+import type { AxiosRequestConfig } from 'axios';
 import MockAdapter from 'axios-mock-adapter';
 
 import {
@@ -18,6 +20,36 @@ import {
   setAuthentication,
   SESSION_EXPIRED_EVENT,
 } from './api';
+
+// -----------------------------------------
+// Axios Helper
+// -----------------------------------------
+
+function getAuthorizationHeader(
+  config: AxiosRequestConfig
+): string | undefined {
+  const headers = config.headers;
+
+  if (!headers) {
+    return undefined;
+  }
+
+  if (headers instanceof AxiosHeaders) {
+    const value = headers.get('Authorization');
+
+    return typeof value === 'string'
+      ? value
+      : undefined;
+  }
+
+  const authorization = Object.entries(headers).find(
+    ([key]) => key.toLowerCase() === 'authorization'
+  )?.[1];
+
+  return typeof authorization === 'string'
+    ? authorization
+    : undefined;
+}
 
 // -----------------------------------------
 // Configuration
@@ -120,7 +152,7 @@ describe('authentication headers', () => {
 
     mock.onGet(`${API_BASE_URL}/protected`).reply((config) => {
       expect(
-        AxiosHeaders.from(config.headers).get('Authorization')
+        getAuthorizationHeader(config)
       ).toBe('Bearer test-token');
 
       return [200, { message: 'Success' }];
@@ -134,7 +166,7 @@ describe('authentication headers', () => {
 
     mock.onPost(`${API_BASE_URL}/auth/login`).reply((config) => {
       expect(
-        AxiosHeaders.from(config.headers).get('Authorization')
+        getAuthorizationHeader(config)
       ).toBeUndefined();
 
       return [200, { message: 'Success' }];
@@ -300,8 +332,7 @@ describe('token refresh', () => {
     let refreshCount = 0;
 
     mock.onGet(`${API_BASE_URL}/protected`).reply((config) => {
-      const authorization = AxiosHeaders.from(config.headers).get('Authorization');
-
+      const authorization = getAuthorizationHeader(config);
       if (authorization === 'Bearer expired-token') {
         return [401];
       }

@@ -78,7 +78,7 @@ describe('RegisterPage', () => {
     expect(authService.register).toHaveBeenCalledWith({
       name: 'John Doe',
       email: 'john@example.com',
-      phone_number: '07123456789',
+      phone_number: '+447123456789',
       password: 'SecurePass123!',
       confirm_password: 'SecurePass123!',
     });
