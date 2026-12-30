@@ -22,7 +22,7 @@ export function LogoutButton() {
         error
       );
     } finally {
-      navigate('/login', { replace: true });
+      navigate('/', { replace: true });
       setIsLoggingOut(false);
     }
   }
