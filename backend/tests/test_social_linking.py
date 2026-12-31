@@ -9,15 +9,15 @@ Validates:
 - Existing email conflicts
 - Soft-deleted account rejection
 - Explicit account linking
-- Reauthentication requirements
+- 5-minute reauthentication window boundaries
 - Customer role restrictions
 - Database uniqueness constraints
 
 Uses synchronous SQLAlchemy sessions with PostgreSQL.
 """
 
-import os
 from datetime import UTC, datetime, timedelta
+import os
 
 import pytest
 from sqlalchemy import create_engine, select
@@ -91,10 +91,10 @@ def db_session():
     Provide an isolated synchronous database session.
 
     Each test:
-    - Opens a database connection.
-    - Begins an outer transaction.
-    - Uses SAVEPOINT-based session isolation.
-    - Rolls back the outer transaction after completion.
+- Opens a database connection.
+- Begins an outer transaction.
+- Uses SAVEPOINT-based session isolation.
+- Rolls back the outer transaction after completion.
 
     Changes never persist beyond the test.
     """
@@ -396,13 +396,68 @@ def test_link_social_identity_success(db_session):
     assert identity.provider_user_id == "google_sub_to_link"
 
 
-def test_link_social_identity_stale_reauth_fails(db_session):
-    """Stale reauthentication cannot authorize account linking."""
+def test_link_social_identity_within_five_minute_window_succeeds(db_session):
+    """Reauthentication within the 5-minute window allows explicit linking."""
 
     user = _user(
         db_session,
-        "Stale User",
-        "stale@example.com",
+        "Window User",
+        "window@example.com",
+        hashed_password="fake_hash",
+    )
+
+    recent = datetime.now(UTC) - timedelta(minutes=4, seconds=50)
+
+    identity = link_social_identity(
+        db_session,
+        authenticated_user=user,
+        reauthenticated_at=recent,
+        provider="google",
+        claims=_claims(
+            "google_sub_within_window",
+            "window@example.com",
+        ),
+    )
+
+    assert identity.user_id == user.id
+
+
+def test_link_social_identity_past_five_minute_window_fails(db_session):
+    """Reauthentication past the 5-minute window rejects explicit linking."""
+
+    user = _user(
+        db_session,
+        "Expired Window User",
+        "expiredwindow@example.com",
+        hashed_password="fake_hash",
+    )
+
+    expired = datetime.now(UTC) - timedelta(minutes=5, seconds=5)
+
+    with pytest.raises(
+        SocialAccountLinkError,
+        match="Recent reauthentication is required",
+    ):
+
+        link_social_identity(
+            db_session,
+            authenticated_user=user,
+            reauthenticated_at=expired,
+            provider="google",
+            claims=_claims(
+                "google_sub_past_window",
+                "expiredwindow@example.com",
+            ),
+        )
+
+
+def test_link_social_identity_missing_reauth_fails(db_session):
+    """Missing reauthentication timestamp rejects explicit linking."""
+
+    user = _user(
+        db_session,
+        "Missing Reauth User",
+        "missingreauth@example.com",
         hashed_password="fake_hash",
     )
 
@@ -414,10 +469,93 @@ def test_link_social_identity_stale_reauth_fails(db_session):
         link_social_identity(
             db_session,
             authenticated_user=user,
-            reauthenticated_at=(
-                datetime.now(UTC)
-                - timedelta(minutes=10)
+            reauthenticated_at=None,
+            provider="google",
+            claims=_claims(
+                "google_sub_missing_reauth",
+                "missingreauth@example.com",
             ),
+        )
+
+
+def test_link_social_identity_with_unverified_claim_email_links(db_session):
+    """Explicit linking attaches the provider identity even if email_verified is False."""
+
+    user = _user(
+        db_session,
+        "Unverified Link User",
+        "unverifiedlink@example.com",
+        hashed_password="fake_hash",
+    )
+
+    identity = link_social_identity(
+        db_session,
+        authenticated_user=user,
+        reauthenticated_at=datetime.now(UTC),
+        provider="google",
+        claims=_claims(
+            "google_sub_unverified_link",
+            "unverifiedlink@example.com",
+            verified=False,
+        ),
+    )
+
+    assert identity.user_id == user.id
+    assert identity.provider_user_id == "google_sub_unverified_link"
+
+
+def test_link_social_identity_soft_deleted_user_fails(db_session):
+    """Soft-deleted accounts cannot link social identities."""
+
+    deleted_user = _user(
+        db_session,
+        "Soft Deleted Link User",
+        "softdeletedlink@example.com",
+        hashed_password="fake_hash",
+        deleted_at=datetime.now(UTC),
+    )
+
+    with pytest.raises(
+        (
+            SocialAccountError,
+            SocialAccountLinkError,
+            SocialAccountConflictError,
+        )
+    ):
+
+        link_social_identity(
+            db_session,
+            authenticated_user=deleted_user,
+            reauthenticated_at=datetime.now(UTC),
+            provider="google",
+            claims=_claims(
+                "google_sub_soft_deleted_link",
+                "softdeletedlink@example.com",
+            ),
+        )
+
+
+def test_link_social_identity_stale_reauth_fails(db_session):
+    """Stale reauthentication cannot authorize account linking."""
+
+    user = _user(
+        db_session,
+        "Stale User",
+        "stale@example.com",
+        hashed_password="fake_hash",
+    )
+
+    stale = datetime.now(UTC) - timedelta(minutes=10)
+
+    with pytest.raises(
+        SocialAccountLinkError,
+        match="Recent reauthentication is required",
+    ):
+
+        link_social_identity(
+            db_session,
+            authenticated_user=user,
+            reauthenticated_at=stale,
             provider="google",
             claims=_claims(
                 "google_sub_stale",

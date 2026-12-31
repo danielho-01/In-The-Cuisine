@@ -2,42 +2,46 @@
 
 """
 Validates OAuth 2.0 Authorization Code Flow with PKCE S256
-and OpenID Connect authentication.
+and OpenID Connect authentication, including explicit
+account-linking transaction context (`mode="link"`).
 
 Test coverage:
-    - Google and Microsoft OAuth initiation.
-    - Provider-specific callback URI validation.
-    - Redis-backed OAuth transaction persistence.
-    - Transaction expiration configuration.
-    - Browser-binding secret hashing.
-    - PKCE S256 challenge generation.
-    - OIDC nonce generation and propagation.
-    - Successful authorization-code exchange.
-    - ID-token verification delegation.
-    - OAuth transaction replay prevention.
-    - Provider and browser-secret mismatch rejection.
-    - Redirect URI mismatch rejection.
-    - Missing authorization code handling.
-    - Expired and malformed transaction rejection.
-    - Concurrent callback protection.
+- Google and Microsoft OAuth initiation.
+- Provider-specific callback URI validation.
+- Redis-backed OAuth transaction persistence.
+- Transaction expiration configuration.
+- Browser-binding secret hashing.
+- PKCE S256 challenge generation.
+- OIDC nonce generation and propagation.
+- Explicit link-mode transaction metadata (`mode`, `link_user_id`, `reauthenticated_at`).
+- Successful authorization-code exchange.
+- ID-token verification delegation.
+- OAuth transaction replay prevention.
+- Provider and browser-secret mismatch rejection.
+- Redirect URI mismatch rejection.
+- Missing authorization code handling.
+- Expired and malformed transaction rejection.
+- Concurrent callback protection.
 
 Testing strategy:
-    - FakeRedis simulates Redis transaction storage.
-    - asyncio.Lock simulates atomic transaction consumption.
-    - Google and Microsoft adapters are mocked independently.
-    - No live OAuth providers or Redis servers are contacted.
+- FakeRedis simulates Redis transaction storage.
+- asyncio.Lock simulates atomic transaction consumption.
+- Google and Microsoft adapters are mocked independently.
+- No live OAuth providers or Redis servers are contacted.
 
 Security requirements:
-    - OAuth state must be unpredictable and single-use.
-    - PKCE must use SHA-256.
-    - Browser-binding secrets must be stored as hashes.
-    - Redirect URIs must match trusted provider configuration.
-    - Invalid callbacks must not consume valid transactions.
-    - Concurrent callbacks must not authenticate more than once.
+- OAuth state must be unpredictable and single-use.
+- PKCE must use SHA-256.
+- Browser-binding secrets must be stored as hashes.
+- Redirect URIs must match trusted provider configuration.
+- Link-mode transactions must bind `link_user_id` and `reauthenticated_at`.
+- Invalid callbacks must not consume valid transactions.
+- Concurrent callbacks must not authenticate more than once.
 """
 
 import asyncio
 import base64
+from datetime import datetime, timedelta, timezone
 import hashlib
 import json
 from unittest.mock import AsyncMock, Mock
@@ -48,6 +52,7 @@ from app.services.social_auth import oauth_flow as module
 from app.services.social_auth.oauth_flow import (
     InvalidOAuthStateError,
     MissingAuthorizationCodeError,
+    OAuthFlowError,
     OAuthFlowService,
     RedirectURIMismatchError,
 )
@@ -198,16 +203,16 @@ def setup_flow(monkeypatch):
         tuple:
             OAuthFlowService,
             FakeRedis,
-            Google provider adapter,
+            Google/Microsoft provider adapters,
             Mock verified social identity.
 
     Expected behaviour:
-        - Google and Microsoft have separate adapter instances.
-        - Each adapter has a trusted callback URI.
-        - Authorization URL generation is mocked.
-        - Authorization-code exchange is mocked.
-        - ID-token verification is mocked.
-        - No external network connections occur.
+- Google and Microsoft have separate adapter instances.
+- Each adapter has a trusted callback URI.
+- Authorization URL generation is mocked.
+- Authorization-code exchange is mocked.
+- ID-token verification is mocked.
+- No external network connections occur.
     """
 
     redis = FakeRedis()
@@ -268,6 +273,7 @@ def setup_flow(monkeypatch):
 async def start(
     flow,
     provider="google",
+    **initiation_kwargs,
 ):
     """
     Initiate an OAuth authorization transaction.
@@ -275,6 +281,7 @@ async def start(
     Args:
         flow (OAuthFlowService): Service under test.
         provider (str): Google or Microsoft.
+        **initiation_kwargs: Optional mode, link_user_id, or reauthenticated_at.
 
     Returns:
         dict: Authorization URL, OAuth state, and browser secret.
@@ -285,6 +292,7 @@ async def start(
         redirect_uri=OAuthFlowService.get_callback_uri(
             provider
         ),
+        **initiation_kwargs,
     )
 
 
@@ -304,7 +312,7 @@ async def callback(
         **overrides: Callback parameter overrides.
 
     Returns:
-        tuple: Verified social identity and expected OIDC nonce.
+        tuple: Verified social identity, expected OIDC nonce, and flow context.
     """
 
     kwargs = {
@@ -325,7 +333,7 @@ async def callback(
 
 
 # ============================================================
-# Authorization Initiation
+# Authorization Initiation & Callback Mismatch
 # ============================================================
 
 @pytest.mark.asyncio
@@ -361,11 +369,11 @@ async def test_mismatched_callback_preserves_transaction(
         expected_exception: Expected validation exception.
 
     Expected behaviour:
-        - Incorrect browser secrets raise InvalidOAuthStateError.
-        - Provider/redirect URI mismatches raise RedirectURIMismatchError.
-        - Invalid callbacks do not consume the original transaction.
-        - Provider token exchange is not performed.
-        - A subsequent valid callback succeeds.
+- Incorrect browser secrets raise InvalidOAuthStateError.
+- Provider/redirect URI mismatches raise InvalidOAuthStateError.
+- Invalid callbacks do not consume the original transaction.
+- Provider token exchange is not performed.
+- A subsequent valid callback succeeds.
 
     Security:
         Prevents invalid or cross-provider callbacks from
@@ -405,6 +413,120 @@ async def test_mismatched_callback_preserves_transaction(
 
 
 # ============================================================
+# Explicit Link Mode Transactions
+# ============================================================
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("provider", PROVIDERS)
+async def test_link_mode_persists_context_and_returns_on_callback(
+    setup_flow,
+    provider,
+):
+    """
+    Verify link-mode initiation persists context and returns it on callback.
+
+    Expected behaviour:
+- `mode="link"`, `link_user_id`, and `reauthenticated_at` are stored in Redis.
+- Callback returns the verified social identity, nonce, and link context.
+    """
+
+    flow, redis, _, social_user = setup_flow
+
+    reauth_time = (
+        datetime.now(timezone.utc).replace(microsecond=0)
+        - timedelta(minutes=1)
+    )
+
+    data = await start(
+        flow,
+        provider=provider,
+        mode="link",
+        link_user_id=17,
+        reauthenticated_at=reauth_time,
+    )
+
+    raw_txn = json.loads(
+        redis.values[f"oauth_txn:{data['state']}"]
+    )
+
+    assert raw_txn["mode"] == "link"
+    assert raw_txn["link_user_id"] == 17
+    assert (
+        raw_txn["reauthenticated_at"]
+        == reauth_time.isoformat()
+    )
+
+    verified_user, nonce, flow_context = await callback(
+        flow,
+        data,
+        provider=provider,
+    )
+
+    assert verified_user is social_user
+    assert nonce == raw_txn["nonce"]
+    assert flow_context["mode"] == "link"
+    assert flow_context["link_user_id"] == 17
+    assert flow_context["reauthenticated_at"] == reauth_time
+
+
+@pytest.mark.asyncio
+async def test_link_mode_without_reauth_is_rejected(
+    setup_flow,
+):
+    """
+    Verify link-mode initiation fails when reauthenticated_at is missing.
+
+    Expected behaviour:
+- Raises OAuthFlowError.
+- Does not store an OAuth transaction in Redis.
+    """
+
+    flow, redis, _, _ = setup_flow
+
+    with pytest.raises(OAuthFlowError):
+        await start(
+            flow,
+            provider="google",
+            mode="link",
+            link_user_id=17,
+            reauthenticated_at=None,
+        )
+
+    assert len(redis.values) == 0
+
+
+@pytest.mark.asyncio
+async def test_link_mode_without_user_id_is_rejected(
+    setup_flow,
+):
+    """
+    Verify link-mode initiation fails when link_user_id is missing.
+
+    Expected behaviour:
+- Raises OAuthFlowError.
+- Does not store an OAuth transaction in Redis.
+    """
+
+    flow, redis, _, _ = setup_flow
+
+    reauth_time = (
+        datetime.now(timezone.utc).replace(microsecond=0)
+        - timedelta(minutes=1)
+    )
+
+    with pytest.raises(OAuthFlowError):
+        await start(
+            flow,
+            provider="google",
+            mode="link",
+            link_user_id=None,
+            reauthenticated_at=reauth_time,
+        )
+
+    assert len(redis.values) == 0
+
+
+# ============================================================
 # PKCE S256
 # ============================================================
 
@@ -413,10 +535,10 @@ def test_pkce_s256_pair():
     Verify that PKCE code challenges use SHA-256.
 
     Expected behaviour:
-        - A random PKCE verifier is generated.
-        - The challenge equals BASE64URL(SHA256(verifier)).
-        - The verifier satisfies the minimum length requirement.
-        - Two generated OAuth states differ.
+- A random PKCE verifier is generated.
+- The challenge equals BASE64URL(SHA256(verifier)).
+- The verifier satisfies the minimum length requirement.
+- Two generated OAuth states differ.
     """
 
     verifier, challenge = (
@@ -457,12 +579,12 @@ async def test_valid_callback_consumes_once(
     Verify successful callback processing and single-use state.
 
     Expected behaviour:
-        - The transaction is validated and consumed.
-        - The provider exchanges the authorization code.
-        - The original PKCE verifier is supplied.
-        - The ID token is verified with the expected nonce.
-        - The verified identity is returned.
-        - Replaying the callback is rejected.
+- The transaction is validated and consumed.
+- The provider exchanges the authorization code.
+- The original PKCE verifier is supplied.
+- The ID token is verified with the expected nonce.
+- The verified identity, nonce, and login flow context are returned.
+- Replaying the callback is rejected.
 
     Security:
         Prevents authorization transaction replay.
@@ -490,6 +612,11 @@ async def test_valid_callback_consumes_once(
     assert result == (
         social_user,
         transaction["nonce"],
+        {
+            "mode": "login",
+            "link_user_id": None,
+            "reauthenticated_at": None,
+        },
     )
 
     adapter = adapters[provider]
@@ -543,115 +670,6 @@ async def test_valid_callback_consumes_once(
 
 
 # ============================================================
-# Callback Mismatch Validation
-# ============================================================
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize(
-    ("overrides", "expected_exception"),
-    [
-        (
-            {
-                "browser_secret": "wrong-secret",
-            },
-            InvalidOAuthStateError,
-        ),
-        (
-            {
-                "provider_name": "microsoft",
-                "redirect_uri": OAuthFlowService.get_callback_uri(
-                    "microsoft"
-                ),
-            },
-            InvalidOAuthStateError,
-        ),
-    ],
-)
-async def test_mismatched_callback_preserves_transaction(
-    setup_flow,
-    overrides,
-    expected_exception,
-):
-    """
-    Verify that invalid OAuth callbacks preserve legitimate transactions.
-
-    Args:
-        setup_flow:
-            Isolated OAuth service fixture.
-
-        overrides (dict):
-            Callback parameters deliberately modified to create
-            a browser-binding or provider mismatch.
-
-        expected_exception:
-            Expected exception raised by OAuthFlowService.
-
-    Expected behaviour:
-        - Invalid browser-binding secrets are rejected.
-        - Cross-provider callbacks are rejected.
-        - Invalid callbacks do not consume Redis transactions.
-        - No authorization-code exchange occurs.
-        - The original Google callback remains valid.
-
-    Security:
-        Prevents cross-provider OAuth transaction consumption
-        and browser-binding bypass attempts.
-    """
-
-    flow, redis, adapters, _ = setup_flow
-
-    # --------------------------------------------------------
-    # 1. Initiate a legitimate Google OAuth transaction
-    # --------------------------------------------------------
-
-    data = await start(
-        flow,
-        "google",
-    )
-
-    key = f"oauth_txn:{data['state']}"
-
-    # --------------------------------------------------------
-    # 2. Attempt an invalid callback
-    # --------------------------------------------------------
-
-    with pytest.raises(expected_exception):
-
-        await callback(
-            flow,
-            data,
-            "google",
-            **overrides,
-        )
-
-    # --------------------------------------------------------
-    # 3. Verify transaction preservation
-    # --------------------------------------------------------
-
-    assert key in redis.values
-
-    adapters[
-        "google"
-    ].exchange_code_for_tokens.assert_not_awaited()
-
-    adapters[
-        "microsoft"
-    ].exchange_code_for_tokens.assert_not_awaited()
-
-    # --------------------------------------------------------
-    # 4. Verify legitimate callback still succeeds
-    # --------------------------------------------------------
-
-    await callback(
-        flow,
-        data,
-        "google",
-    )
-
-    assert key not in redis.values
-
-
-# ============================================================
 # Redirect URI Mismatch
 # ============================================================
 
@@ -663,9 +681,9 @@ async def test_redirect_uri_mismatch_is_rejected(
     Verify that unregistered callback URIs are rejected.
 
     Expected behaviour:
-        - The callback URI differs from trusted configuration.
-        - RedirectURIMismatchError is raised.
-        - The OAuth transaction remains stored.
+- The callback URI differs from trusted configuration.
+- RedirectURIMismatchError is raised.
+- The OAuth transaction remains stored.
 
     Security:
         Prevents authorization-code delivery to
@@ -707,9 +725,9 @@ async def test_missing_code_and_missing_cookie_do_not_consume(
     Verify that missing callback parameters cannot consume state.
 
     Expected behaviour:
-        - Missing authorization codes are rejected.
-        - Missing browser-binding secrets are rejected.
-        - The original transaction remains stored.
+- Missing authorization codes are rejected.
+- Missing browser-binding secrets are rejected.
+- The original transaction remains stored.
     """
 
     flow, redis, _, _ = setup_flow
@@ -751,9 +769,9 @@ async def test_expired_and_malformed_transaction_rejected(
     Verify rejection of missing and malformed OAuth transactions.
 
     Expected behaviour:
-        - Missing Redis transactions are rejected.
-        - Malformed transaction payloads are rejected.
-        - No provider token exchange occurs.
+- Missing Redis transactions are rejected.
+- Malformed transaction payloads are rejected.
+- No provider token exchange occurs.
     """
 
     flow, redis, adapters, _ = setup_flow
@@ -801,10 +819,10 @@ async def test_concurrent_callbacks_only_one_consumes(
     Verify atomic consumption under concurrent callbacks.
 
     Expected behaviour:
-        - Two callbacks attempt to consume the same transaction.
-        - Exactly one callback succeeds.
-        - The other raises InvalidOAuthStateError.
-        - Token exchange occurs exactly once.
+- Two callbacks attempt to consume the same transaction.
+- Exactly one callback succeeds.
+- The other raises InvalidOAuthStateError.
+- Token exchange occurs exactly once.
 
     Security:
         Prevents replay attacks and race conditions.
@@ -851,10 +869,10 @@ async def test_callback_returns_verified_social_identity(
     Verify that the callback returns the provider-verified identity.
 
     Expected behaviour:
-        - The authorization code is exchanged.
-        - The ID token is verified.
-        - The original nonce is supplied to verification.
-        - The verified social identity is returned unchanged.
+- The authorization code is exchanged.
+- The ID token is verified.
+- The original nonce is supplied to verification.
+- The verified social identity is returned unchanged.
 
     Security:
         Identity information must originate from the trusted
@@ -871,15 +889,13 @@ async def test_callback_returns_verified_social_identity(
         ]
     )
 
-    result = await callback(
+    verified_user, nonce, _ = await callback(
         flow,
         data,
     )
 
-    assert result == (
-        social_user,
-        transaction["nonce"],
-    )
+    assert verified_user is social_user
+    assert nonce == transaction["nonce"]
 
     adapter = adapters["google"]
 

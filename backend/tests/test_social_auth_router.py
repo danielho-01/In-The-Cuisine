@@ -1,8 +1,6 @@
 # backend/tests/test_social_auth.py
 
 """
-HTTP tests for the unified social authentication router (ITC-112).
-
 Dependencies are replaced so no live OIDC, PostgreSQL,
 or Redis connection is required.
 
@@ -12,11 +10,13 @@ The tests validate:
 - Provider validation
 - OAuth callback validation
 - Social identity resolution
+- Explicit social account linking initiation and callback handling
 - Database transaction handling
 - Session creation
 - Authentication failure cleanup
 """
 
+from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
@@ -30,6 +30,7 @@ from app.routers import social_auth as module
 from app.services.auth_session import SessionCreationError
 from app.services.social_auth.linking import (
     SocialAccountConflictError,
+    SocialAccountLinkError,
 )
 from app.services.social_auth.oauth_flow import OAuthFlowError
 
@@ -70,6 +71,13 @@ def environment(monkeypatch):
         flush=Mock(),
         commit=Mock(),
         rollback=Mock(),
+        get=Mock(
+            return_value=SimpleNamespace(
+                id=17,
+                email="user@example.com",
+                deleted_at=None,
+            )
+        ),
     )
 
     # --------------------------------------------------------
@@ -88,6 +96,11 @@ def environment(monkeypatch):
             return_value=(
                 Mock(name="social_user"),
                 "nonce",
+                {
+                    "mode": "login",
+                    "link_user_id": None,
+                    "reauthenticated_at": None,
+                },
             )
         ),
     )
@@ -111,10 +124,14 @@ def environment(monkeypatch):
     )
 
     # --------------------------------------------------------
-    # Mock synchronous social identity resolution
+    # Mock synchronous social identity resolution & linking
     # --------------------------------------------------------
 
     link = Mock(
+        return_value=SimpleNamespace(id=17)
+    )
+
+    link_identity = Mock(
         return_value=SimpleNamespace(id=17)
     )
 
@@ -135,6 +152,12 @@ def environment(monkeypatch):
         module,
         "authenticate_social_identity",
         link,
+    )
+
+    monkeypatch.setattr(
+        module,
+        "link_social_identity",
+        link_identity,
     )
 
     monkeypatch.setattr(
@@ -161,6 +184,7 @@ def environment(monkeypatch):
         flow,
         session_service,
         link,
+        link_identity,
     )
 
 
@@ -201,7 +225,7 @@ async def test_login_sets_browser_cookie_and_redirects(
 ):
     """Login initiation redirects and creates a binding cookie."""
 
-    app, _, flow, _, _ = environment
+    app, _, flow, _, _, _ = environment
 
     response = await request(
         app,
@@ -238,7 +262,7 @@ async def test_login_sets_browser_cookie_and_redirects(
 async def test_unsupported_provider(environment):
     """Unsupported providers are rejected."""
 
-    app, _, flow, _, _ = environment
+    app, _, flow, _, _, _ = environment
 
     response = await request(
         app,
@@ -254,7 +278,7 @@ async def test_unsupported_provider(environment):
 async def test_initiation_failure_returns_503(environment):
     """OAuth initialization failures return HTTP 503."""
 
-    app, _, flow, _, _ = environment
+    app, _, flow, _, _, _ = environment
 
     flow.get_authorization_endpoint_data.side_effect = (
         RuntimeError("provider unavailable")
@@ -289,7 +313,7 @@ async def test_invalid_callbacks_never_link_or_issue_session(
 ):
     """Invalid callbacks cannot create authentication sessions."""
 
-    app, db, flow, session_service, link = environment
+    app, db, flow, session_service, link, link_identity = environment
 
     response = await request(
         app,
@@ -305,6 +329,8 @@ async def test_invalid_callbacks_never_link_or_issue_session(
     flow.handle_provider_callback.assert_not_awaited()
 
     link.assert_not_called()
+
+    link_identity.assert_not_called()
 
     session_service.issue_user_session.assert_not_called()
 
@@ -326,7 +352,7 @@ async def test_successful_callback_creates_session(
 ):
     """Successful OAuth callback resolves the user and issues a session."""
 
-    app, db, flow, session_service, link = environment
+    app, db, flow, session_service, link, _ = environment
 
     response = await request(
         app,
@@ -387,6 +413,181 @@ async def test_successful_callback_creates_session(
 
 
 # ============================================================
+# Explicit Account Linking Tests
+# ============================================================
+
+@pytest.mark.asyncio
+async def test_link_initiation_requires_authentication(environment):
+    """Unauthenticated requests to /auth/social/link/{provider} return 401."""
+
+    app, _, flow, _, _, _ = environment
+
+    response = await request(
+        app,
+        "/auth/social/link/google",
+    )
+
+    assert response.status_code == 401
+
+    flow.get_authorization_endpoint_data.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_link_initiation_requires_recent_reauth(
+    environment,
+    monkeypatch,
+):
+    """Requests without recent reauthentication return 403."""
+
+    app, _, flow, _, _, _ = environment
+
+    stale_reauth = (
+        datetime.now(timezone.utc)
+        - timedelta(minutes=10)
+    )
+
+    app.dependency_overrides[module.get_current_user] = (
+        lambda: SimpleNamespace(id=17, deleted_at=None)
+    )
+    monkeypatch.setattr(
+        module,
+        "_get_session_reauth_timestamp",
+        lambda request, current_user: stale_reauth,
+    )
+
+    response = await request(
+        app,
+        "/auth/social/link/google",
+    )
+
+    assert response.status_code == 403
+
+    flow.get_authorization_endpoint_data.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_link_initiation_sets_cookie_and_link_context(
+    environment,
+    monkeypatch,
+):
+    """Authenticated link initiation stores link mode, user_id, and reauth timestamp."""
+
+    app, _, flow, _, _, _ = environment
+
+    recent_reauth = (
+        datetime.now(timezone.utc)
+        - timedelta(minutes=1)
+    )
+
+    app.dependency_overrides[module.get_current_user] = (
+        lambda: SimpleNamespace(id=17, deleted_at=None)
+    )
+    monkeypatch.setattr(
+        module,
+        "_get_session_reauth_timestamp",
+        lambda request, current_user: recent_reauth,
+    )
+
+    response = await request(
+        app,
+        "/auth/social/link/google",
+    )
+
+    assert response.status_code == 302
+    assert response.headers["location"] == PROVIDER_AUTH_URL
+    assert COOKIE_NAME in response.cookies
+
+    kwargs = flow.get_authorization_endpoint_data.await_args.kwargs
+    assert kwargs["provider_name"] == "google"
+    assert kwargs["mode"] == "link"
+    assert kwargs["link_user_id"] == 17
+    assert kwargs["reauthenticated_at"] == recent_reauth
+
+
+@pytest.mark.asyncio
+async def test_link_callback_commits_and_redirects_to_dashboard(
+    environment,
+):
+    """Link-mode callback links the identity, commits, and redirects with ?linked=."""
+
+    app, db, flow, session_service, link, link_identity = environment
+
+    reauth_ts = (
+        datetime.now(timezone.utc)
+        - timedelta(minutes=2)
+    )
+    social_claims = Mock(name="linked_social_user")
+
+    flow.handle_provider_callback.return_value = (
+        social_claims,
+        "nonce",
+        {
+            "mode": "link",
+            "link_user_id": 17,
+            "reauthenticated_at": reauth_ts,
+        },
+    )
+
+    response = await request(
+        app,
+        f"/auth/social/callback/google?code=abc&state={STATE}",
+        cookies={COOKIE_NAME: SECRET},
+    )
+
+    assert response.status_code == 303
+    assert (
+        response.headers["location"]
+        == f"{FRONTEND_URL}/dashboard?linked=google"
+    )
+
+    link_identity.assert_called_once()
+    assert link_identity.call_args.kwargs["provider"] == "google"
+    assert link_identity.call_args.kwargs["claims"] is social_claims
+    assert (
+        link_identity.call_args.kwargs["reauthenticated_at"]
+        == reauth_ts
+    )
+
+    link.assert_not_called()
+    session_service.issue_user_session.assert_not_called()
+    db.flush.assert_called_once()
+    db.commit.assert_called_once()
+    db.rollback.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_link_callback_reauth_failure_rolls_back(
+    environment,
+):
+    """SocialAccountLinkError during linking rolls back and redirects with error."""
+
+    app, db, flow, session_service, _, link_identity = environment
+
+    flow.handle_provider_callback.return_value = (
+        Mock(name="linked_social_user"),
+        "nonce",
+        {
+            "mode": "link",
+            "link_user_id": 17,
+            "reauthenticated_at": datetime.now(timezone.utc),
+        },
+    )
+    link_identity.side_effect = SocialAccountLinkError("reauth expired")
+
+    response = await request(
+        app,
+        f"/auth/social/callback/google?code=abc&state={STATE}",
+        cookies={COOKIE_NAME: SECRET},
+    )
+
+    assert response.status_code == 303
+    assert "error=reauth_required" in response.headers["location"]
+    db.rollback.assert_called_once()
+    db.commit.assert_not_called()
+    session_service.issue_user_session.assert_not_called()
+
+
+# ============================================================
 # OAuth Failure Tests
 # ============================================================
 
@@ -394,7 +595,7 @@ async def test_successful_callback_creates_session(
 async def test_oauth_failure_never_links(environment):
     """Failed OAuth verification cannot create a user session."""
 
-    app, db, flow, session_service, link = environment
+    app, db, flow, session_service, link, _ = environment
 
     flow.handle_provider_callback.side_effect = OAuthFlowError(
         "invalid state"
@@ -429,7 +630,7 @@ async def test_oauth_failure_never_links(environment):
 async def test_linking_conflict_rolls_back(environment):
     """Account conflicts trigger a database rollback."""
 
-    app, db, _, session_service, link = environment
+    app, db, _, session_service, link, _ = environment
 
     link.side_effect = SocialAccountConflictError(
         "link conflict"
@@ -460,7 +661,7 @@ async def test_linking_conflict_rolls_back(environment):
 async def test_database_failure_rolls_back(environment):
     """Database integrity failures trigger rollback."""
 
-    app, db, _, session_service, _ = environment
+    app, db, _, session_service, _, _ = environment
 
     db.flush.side_effect = IntegrityError(
         "INSERT",
@@ -497,7 +698,7 @@ async def test_session_failure_redirects_without_cookies(
 ):
     """Session issuance failures must not authenticate the browser."""
 
-    app, db, _, session_service, _ = environment
+    app, db, _, session_service, _, _ = environment
 
     session_service.issue_user_session.side_effect = (
         SessionCreationError("failed")
@@ -528,7 +729,7 @@ async def test_cookie_attachment_failure_does_not_redirect_to_dashboard(
 ):
     """Cookie attachment failures cannot result in successful login."""
 
-    app, _, _, session_service, _ = environment
+    app, _, _, session_service, _, _ = environment
 
     session_service.attach_session_cookies.side_effect = (
         RuntimeError("cookie failure")

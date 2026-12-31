@@ -1,53 +1,41 @@
 # backend/tests/test_social_auth.py
-
 """
 HTTP tests for unified social authentication endpoints.
-
-ITC-112: Unified Social Authentication Framework
 
 Validates the behaviour of the social authentication router
 without requiring live Google, Microsoft, PostgreSQL, or Redis
 services.
 
 Test coverage:
-    - Google OAuth login initiation.
-    - Unsupported provider rejection.
-    - State-specific browser-binding cookies.
-    - Provider authentication errors.
-    - Missing browser-binding cookie rejection.
-    - Expired or consumed OAuth transaction handling.
-    - Unverified social identity rejection.
-    - Database transaction rollback on authentication failures.
-
-Testing strategy:
-    - FastAPI TestClient executes HTTP requests.
-    - OAuth service methods are mocked asynchronously.
-    - SQLAlchemy database operations are mocked synchronously.
-    - Social identity resolution is mocked synchronously.
-    - FastAPI dependency overrides isolate the database.
-
-Security requirements:
-    - Unsupported providers must be rejected.
-    - OAuth browser-binding cookies must be state-specific.
-    - Missing browser-binding cookies must prevent authentication.
-    - Provider errors must not establish application sessions.
-    - Expired OAuth transactions must not be replayed.
-    - Unverified emails must not create customer accounts.
-    - Failed social account creation must roll back transactions.
+- Google and Microsoft OAuth login initiation.
+- Unsupported provider rejection.
+- State-specific browser-binding cookies.
+- Provider authentication errors.
+- Missing browser-binding cookie rejection.
+- Expired or consumed OAuth transaction handling.
+- Unverified social identity rejection.
+- Database transaction rollback on authentication and linking failures.
+- Explicit social account link initiation and callback handling.
 """
 
+from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace
 from unittest.mock import (
     MagicMock,
     patch,
 )
 
 import pytest
+from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from app.database import get_db
 from app.main import app
+from app.routers import social_auth as social_auth_router
 from app.services.social_auth.linking import (
+    SocialAccountConflictError,
     SocialAccountCreationError,
+    SocialAccountLinkError,
 )
 from app.services.social_auth.oauth_flow import (
     OAuthFlowError,
@@ -69,6 +57,24 @@ GOOGLE_AUTH_URL = (
 )
 
 
+def _build_link_test_app(mock_db, current_user, reauth_at):
+    """Build a fresh FastAPI app with auth request.state injected before TestClient start."""
+    test_app = FastAPI()
+    test_app.include_router(social_auth_router.router)
+
+    @test_app.middleware("http")
+    async def attach_auth_state(request, call_next):
+        request.state.user_id = current_user.id
+        request.state.reauthenticated_at = reauth_at
+        return await call_next(request)
+
+    test_app.dependency_overrides[get_db] = lambda: mock_db
+    test_app.dependency_overrides[social_auth_router.get_current_user] = (
+        lambda: current_user
+    )
+    return test_app
+
+
 # ============================================================
 # Fixtures
 # ============================================================
@@ -77,20 +83,6 @@ GOOGLE_AUTH_URL = (
 def mock_db():
     """
     Provide a synchronous SQLAlchemy-compatible database mock.
-
-    Returns:
-        MagicMock: Mock database session implementing synchronous
-        SQLAlchemy operations.
-
-    Expected behaviour:
-        - Database operations return synchronously.
-        - Flush, commit, and rollback calls can be asserted.
-        - No real PostgreSQL connection is established.
-
-    Notes:
-        The production application uses sqlalchemy.orm.Session.
-        Database operations must therefore use MagicMock rather
-        than AsyncMock.
     """
 
     db = MagicMock()
@@ -108,22 +100,6 @@ def mock_db():
 def client(mock_db):
     """
     Provide an isolated FastAPI TestClient.
-
-    Args:
-        mock_db: Synchronous database session mock.
-
-    Yields:
-        TestClient: HTTP client configured with the mocked
-        database dependency.
-
-    Expected behaviour:
-        - Requests execute against the actual FastAPI router.
-        - Database access uses the supplied mock.
-        - Dependency overrides are restored after each test.
-
-    Security:
-        Prevents authentication tests from accessing the
-        development or production PostgreSQL database.
     """
 
     def override_get_db():
@@ -176,17 +152,6 @@ def test_initiate_social_login_success(
 ):
     """
     Verify successful Google OAuth authorization initiation.
-
-    Expected behaviour:
-        - The login endpoint returns HTTP 302.
-        - The browser is redirected to Google's authorization URL.
-        - A state-specific browser-binding cookie is created.
-        - Exactly one OAuth browser-binding cookie is issued.
-        - The OAuth authorization service is invoked once.
-
-    Security:
-        State-specific browser cookies help protect against
-        login CSRF and OAuth session-swapping attacks.
     """
 
     mock_get_data.return_value = {
@@ -219,7 +184,11 @@ def test_initiate_social_login_success(
         in response.cookies
     )
 
-    mock_get_data.assert_awaited_once()
+    mock_get_data.assert_awaited_once_with(
+        provider_name="google",
+        redirect_uri="http://localhost:8000/auth/social/callback/google",
+        mode="login",
+    )
 
 
 def test_initiate_social_login_unsupported_provider(
@@ -227,15 +196,6 @@ def test_initiate_social_login_unsupported_provider(
 ):
     """
     Verify that unsupported social authentication providers are rejected.
-
-    Expected behaviour:
-        - The endpoint returns HTTP 400.
-        - The response identifies an unsupported provider.
-        - No OAuth authorization flow is initiated.
-
-    Security:
-        Prevents arbitrary or unconfigured identity providers
-        from participating in authentication.
     """
 
     response = client.get(
@@ -258,16 +218,6 @@ def test_callback_missing_browser_cookie(
 ):
     """
     Verify that callbacks without browser-binding cookies are rejected.
-
-    Expected behaviour:
-        - The callback receives a valid-looking OAuth state.
-        - No matching browser-binding cookie is present.
-        - The router returns HTTP 303.
-        - The browser is redirected with an expired-session error.
-
-    Security:
-        Prevents callbacks initiated outside the original
-        browser authentication transaction from succeeding.
     """
 
     response = client.get(
@@ -295,17 +245,6 @@ def test_callback_provider_error(
 ):
     """
     Verify safe handling of provider-returned OAuth errors.
-
-    Expected behaviour:
-        - The provider returns an access_denied error.
-        - The router returns HTTP 303.
-        - The browser is redirected to the frontend login page.
-        - The error is represented using a safe error identifier.
-
-    Security:
-        The router must not consume or delete another
-        user's OAuth transaction based solely on
-        untrusted callback parameters.
     """
 
     response = client.get(
@@ -338,21 +277,6 @@ def test_callback_replayed_transaction(
 ):
     """
     Verify that expired or consumed OAuth transactions are rejected.
-
-    Expected behaviour:
-        - A callback contains an authorization code and state.
-        - The browser-binding cookie is present.
-        - The OAuth service reports an invalid transaction.
-        - The router redirects with authentication_failed.
-        - No successful authentication response is returned.
-
-    Security:
-        Prevents reuse of expired or previously consumed
-        OAuth authorization transactions.
-
-    Notes:
-        Redis atomic-consumption behaviour is tested
-        separately in test_oauth_flow.py.
     """
 
     mock_handle_callback.side_effect = (
@@ -399,24 +323,6 @@ def test_callback_unverified_email_rejection(
 ):
     """
     Verify that unverified social identities cannot create accounts.
-
-    Expected behaviour:
-        - The OAuth callback returns a social identity.
-        - The identity has an unverified email address.
-        - Social account creation raises SocialAccountCreationError.
-        - The database transaction is rolled back.
-        - No database commit occurs.
-        - The router redirects with account_validation_failed.
-
-    Security:
-        Prevents unverified provider email addresses
-        from being trusted during customer registration.
-
-    Notes:
-        This test verifies router error handling.
-
-        Actual email-verification enforcement is tested
-        separately in test_social_linking.py.
     """
 
     class UnverifiedUser:
@@ -430,6 +336,11 @@ def test_callback_unverified_email_rejection(
     mock_handle_callback.return_value = (
         UnverifiedUser(),
         "nonce",
+        {
+            "mode": "login",
+            "link_user_id": None,
+            "reauthenticated_at": None,
+        },
     )
 
     client.cookies.set(
@@ -466,6 +377,278 @@ def test_callback_unverified_email_rejection(
 
     mock_db.rollback.assert_called_once()
 
+    mock_db.commit.assert_not_called()
+
+
+# ============================================================
+# 6. Explicit Social Account Linking
+# ============================================================
+
+def test_initiate_social_link_requires_authentication(
+    client: TestClient,
+):
+    """
+    Verify that unauthenticated link requests are rejected with 401.
+    """
+
+    response = client.get(
+        "/auth/social/link/google"
+    )
+
+    assert response.status_code == 401
+
+
+@patch(
+    "app.services.social_auth.oauth_flow."
+    "OAuthFlowService.get_authorization_endpoint_data"
+)
+def test_initiate_social_link_success_with_recent_reauth(
+    mock_get_data,
+    mock_db,
+):
+    """
+    Verify authenticated users with recent reauthentication can initiate linking.
+    """
+
+    fake_user = SimpleNamespace(
+        id=42,
+        email="customer@example.com",
+        deleted_at=None,
+    )
+    recent_reauth = datetime.now(timezone.utc) - timedelta(minutes=1)
+    link_app = _build_link_test_app(mock_db, fake_user, recent_reauth)
+
+    mock_get_data.return_value = {
+        "auth_url": GOOGLE_AUTH_URL,
+        "state": VALID_STATE,
+        "browser_secret": "link_secret",
+    }
+
+    with TestClient(link_app, follow_redirects=False) as isolated_client:
+        response = isolated_client.get(
+            "/auth/social/link/google"
+        )
+
+    assert response.status_code == 302
+    assert "accounts.google.com" in response.headers["location"]
+    assert BROWSER_COOKIE_NAME in response.cookies
+
+    mock_get_data.assert_awaited_once()
+    call_kwargs = mock_get_data.await_args.kwargs
+    assert call_kwargs["provider_name"] == "google"
+    assert call_kwargs["mode"] == "link"
+    assert call_kwargs["link_user_id"] == 42
+    assert call_kwargs["reauthenticated_at"] == recent_reauth
+
+
+@patch(
+    "app.services.social_auth.oauth_flow."
+    "OAuthFlowService.get_authorization_endpoint_data"
+)
+def test_initiate_social_link_stale_reauth_returns_403(
+    mock_get_data,
+    mock_db,
+):
+    """
+    Verify authenticated users with stale reauthentication (> 5 minutes) are rejected with 403.
+    """
+
+    fake_user = SimpleNamespace(
+        id=42,
+        email="customer@example.com",
+        deleted_at=None,
+    )
+    stale_reauth = datetime.now(timezone.utc) - timedelta(minutes=6)
+    link_app = _build_link_test_app(mock_db, fake_user, stale_reauth)
+
+    with TestClient(link_app, follow_redirects=False) as isolated_client:
+        response = isolated_client.get(
+            "/auth/social/link/google"
+        )
+
+    assert response.status_code == 403
+    mock_get_data.assert_not_awaited()
+
+
+@pytest.mark.parametrize("provider", ["google", "microsoft"])
+@patch(
+    "app.services.social_auth.oauth_flow."
+    "OAuthFlowService.handle_provider_callback"
+)
+def test_callback_link_mode_success_commits_and_redirects(
+    mock_handle_callback,
+    provider,
+    client: TestClient,
+    mock_db,
+):
+    """
+    Verify mode='link' links the identity to the bound user and redirects to dashboard.
+    """
+
+    reauth_time = datetime.now(timezone.utc) - timedelta(minutes=2)
+    existing_user = SimpleNamespace(id=42, email="customer@example.com")
+    mock_db.get.return_value = existing_user
+
+    verified_claims = SimpleNamespace(
+        issuer=f"https://{provider}.example",
+        email="customer@example.com",
+        email_verified=True,
+        provider_id=provider,
+        provider_user_id=f"{provider}-sub-42",
+        subject=f"{provider}-sub-42",
+    )
+
+    mock_handle_callback.return_value = (
+        verified_claims,
+        "nonce",
+        {
+            "mode": "link",
+            "link_user_id": 42,
+            "reauthenticated_at": reauth_time,
+        },
+    )
+
+    client.cookies.set(
+        BROWSER_COOKIE_NAME,
+        "secret",
+    )
+
+    with patch(
+        "app.routers.social_auth.link_social_identity"
+    ) as mock_link_identity:
+        response = client.get(
+            f"/auth/social/callback/{provider}",
+            params={
+                "code": "valid_code",
+                "state": VALID_STATE,
+            },
+        )
+
+    assert response.status_code == 303
+    assert response.headers["location"].endswith(
+        f"/dashboard?linked={provider}"
+    )
+    mock_link_identity.assert_called_once()
+    mock_db.flush.assert_called_once()
+    mock_db.commit.assert_called_once()
+    mock_db.rollback.assert_not_called()
+
+
+@patch(
+    "app.services.social_auth.oauth_flow."
+    "OAuthFlowService.handle_provider_callback"
+)
+def test_callback_link_mode_conflict_rolls_back(
+    mock_handle_callback,
+    client: TestClient,
+    mock_db,
+):
+    """
+    Verify mode='link' rolls back on conflict without committing.
+    """
+
+    reauth_time = datetime.now(timezone.utc) - timedelta(minutes=2)
+    existing_user = SimpleNamespace(id=42, email="customer@example.com")
+    mock_db.get.return_value = existing_user
+
+    verified_claims = SimpleNamespace(
+        issuer="https://accounts.google.com",
+        email="customer@example.com",
+        email_verified=True,
+        provider_id="google",
+        provider_user_id="google-sub-other",
+        subject="google-sub-other",
+    )
+
+    mock_handle_callback.return_value = (
+        verified_claims,
+        "nonce",
+        {
+            "mode": "link",
+            "link_user_id": 42,
+            "reauthenticated_at": reauth_time,
+        },
+    )
+
+    client.cookies.set(
+        BROWSER_COOKIE_NAME,
+        "secret",
+    )
+
+    with patch(
+        "app.routers.social_auth.link_social_identity",
+        side_effect=SocialAccountConflictError("Already linked"),
+    ):
+        response = client.get(
+            "/auth/social/callback/google",
+            params={
+                "code": "valid_code",
+                "state": VALID_STATE,
+            },
+        )
+
+    assert response.status_code == 303
+    assert "error=account_conflict" in response.headers["location"]
+    mock_db.rollback.assert_called_once()
+    mock_db.commit.assert_not_called()
+
+
+@patch(
+    "app.services.social_auth.oauth_flow."
+    "OAuthFlowService.handle_provider_callback"
+)
+def test_callback_link_mode_stale_reauth_redirects_with_reauth_required(
+    mock_handle_callback,
+    client: TestClient,
+    mock_db,
+):
+    """
+    Verify mode='link' redirects with reauth_required when link_social_identity rejects reauth.
+    """
+
+    stale_reauth = datetime.now(timezone.utc) - timedelta(minutes=15)
+    existing_user = SimpleNamespace(id=42, email="customer@example.com")
+    mock_db.get.return_value = existing_user
+
+    verified_claims = SimpleNamespace(
+        issuer="https://accounts.google.com",
+        email="customer@example.com",
+        email_verified=True,
+        provider_id="google",
+        provider_user_id="google-sub-42",
+        subject="google-sub-42",
+    )
+
+    mock_handle_callback.return_value = (
+        verified_claims,
+        "nonce",
+        {
+            "mode": "link",
+            "link_user_id": 42,
+            "reauthenticated_at": stale_reauth,
+        },
+    )
+
+    client.cookies.set(
+        BROWSER_COOKIE_NAME,
+        "secret",
+    )
+
+    with patch(
+        "app.routers.social_auth.link_social_identity",
+        side_effect=SocialAccountLinkError("Stale reauthentication"),
+    ):
+        response = client.get(
+            "/auth/social/callback/google",
+            params={
+                "code": "valid_code",
+                "state": VALID_STATE,
+            },
+        )
+
+    assert response.status_code == 303
+    assert "error=reauth_required" in response.headers["location"]
+    mock_db.rollback.assert_called_once()
     mock_db.commit.assert_not_called()
 
 
