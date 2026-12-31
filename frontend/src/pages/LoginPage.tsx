@@ -1,20 +1,59 @@
 // frontend\src\pages\LoginPage.tsx
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import type { FormEvent } from "react";
-import { useNavigate, Link } from "react-router-dom";
+import { useNavigate, useSearchParams, Link } from "react-router-dom";
 
 import { useAuth } from "../hooks/useAuth";
 import { loginSchema } from "../schemas/auth/loginSchema";
 import { SocialLoginButtons } from "../components/auth/SocialLoginButtons";
 
+/**
+ * Field-level and form-level validation or authentication error messages
+ * displayed on {@link LoginPage}.
+ */
 type LoginErrors = {
+  /** Validation error for the email input. */
   email?: string;
+  /** Validation error for the password input. */
   password?: string;
+  /** General sign-in error shown when credentials fail. */
   general?: string;
 };
 
+/**
+ * Safe user-facing messages keyed by OAuth callback `?error=` query codes.
+ *
+ * `account_conflict` directs users with an existing email account to sign in
+ * first and link their social provider explicitly rather than auto-merging.
+ */
+const SOCIAL_ERROR_MESSAGES: Record<string, string> = {
+  account_conflict:
+    "An account with this email already exists. Sign in with your email and password first, then link your social account from your dashboard or account settings.",
+  access_denied:
+    "Social sign-in was cancelled. You can try again or sign in with your email and password.",
+  expired_session:
+    "Your sign-in session expired. Please try signing in again.",
+  invalid_state:
+    "We could not verify your sign-in session. Please try again.",
+  authentication_failed:
+    "Social authentication could not be completed. Please try again.",
+  session_creation_failed:
+    "Signed in with the provider, but we could not start your session. Please try again.",
+};
+
+/** Fallback message for unrecognized OAuth callback error codes. */
+const DEFAULT_SOCIAL_ERROR_MESSAGE =
+  "Unable to complete social sign-in. Please try again or sign in with your email and password.";
+
+/**
+ * Renders the customer sign-in page with email/password authentication,
+ * OAuth callback error handling, and social sign-in buttons.
+ *
+ * @returns The login page JSX element.
+ */
 export default function LoginPage() {
   const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
   const { login } = useAuth();
 
   // Form state
@@ -25,7 +64,38 @@ export default function LoginPage() {
   const [errors, setErrors] = useState<LoginErrors>({});
   const [isSubmitting, setIsSubmitting] = useState(false);
 
-  // Handle form submission
+  const socialErrorCode = searchParams.get("error");
+
+  const socialErrorMessage = useMemo(() => {
+    if (!socialErrorCode) {
+      return null;
+    }
+
+    return (
+      SOCIAL_ERROR_MESSAGES[socialErrorCode] ?? DEFAULT_SOCIAL_ERROR_MESSAGE
+    );
+  }, [socialErrorCode]);
+
+  /**
+   * Removes the `error` query parameter from the URL so stale callback notices
+   * do not persist after dismissal or a new sign-in attempt.
+   */
+  const clearSocialError = () => {
+    if (!socialErrorCode) {
+      return;
+    }
+
+    const nextParams = new URLSearchParams(searchParams);
+    nextParams.delete("error");
+    setSearchParams(nextParams, { replace: true });
+  };
+
+  /**
+   * Validates credentials with `loginSchema`, submits the sign-in request,
+   * and navigates to `/dashboard` on success.
+   *
+   * @param e - Form submission event from the login form.
+   */
   const handleSubmit = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
 
@@ -34,6 +104,7 @@ export default function LoginPage() {
     }
 
     setErrors({});
+    clearSocialError();
 
     // Validate form using Zod
     const result = loginSchema.safeParse({
@@ -97,6 +168,29 @@ export default function LoginPage() {
             </Link>
           </p>
         </div>
+
+        {/* Social authentication callback notice / conflict prompt */}
+        {socialErrorMessage && (
+          <div
+            className={
+              socialErrorCode === "account_conflict"
+                ? "bg-amber-50 border-l-4 border-amber-400 p-4 text-sm text-amber-900"
+                : "bg-red-50 border-l-4 border-red-400 p-4 text-sm text-red-700"
+            }
+            role="alert"
+          >
+            <div className="flex items-start justify-between gap-3">
+              <p>{socialErrorMessage}</p>
+              <button
+                type="button"
+                onClick={clearSocialError}
+                className="text-xs font-medium underline shrink-0"
+              >
+                Dismiss
+              </button>
+            </div>
+          </div>
+        )}
 
         {/* General authentication error */}
         {errors.general && (
