@@ -4,12 +4,10 @@ import hashlib
 import hmac
 import re
 import secrets
-
 from abc import ABC, abstractmethod
 from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Literal, NotRequired, TypedDict
-
 
 SocialProviderName = Literal["google", "microsoft"]
 
@@ -68,7 +66,7 @@ def generate_login_values() -> tuple[str, str, str]:
 def pkce_s256_challenge(code_verifier: str) -> str:
     """Derive an S256 PKCE challenge from a valid code verifier."""
     if not isinstance(code_verifier, str):
-        raise ValueError("PKCE code verifier must be a string")
+        raise TypeError("PKCE code verifier must be a string")
 
     if not PKCE_VERIFIER_PATTERN.fullmatch(code_verifier):
         raise ValueError(

@@ -15,58 +15,49 @@ Session management is delegated to AuthSessionService.
 Redis connection management belongs to app.core.redis.
 Cryptographic operations belong to app.core.security.
 """
-
 import logging
 import os
+from typing import Annotated
 
 from fastapi import (
     APIRouter,
+    Cookie,
     Depends,
     HTTPException,
     Request,
     Response,
-    Cookie,
     status,
 )
-
+from redis.exceptions import RedisError
 from sqlalchemy.exc import (
     IntegrityError,
     SQLAlchemyError,
 )
-
 from sqlalchemy.orm import Session
 
-from redis.exceptions import RedisError
-
-from app.core.roles import UserRole
-from app.core.redis import redis_client
-from app.core.rate_limit import check_rate_limit
 from app.core.dependencies import get_current_user
-
+from app.core.rate_limit import check_rate_limit
+from app.core.redis import redis_client
+from app.core.roles import UserRole
 from app.core.security import (
     hash_password,
-    verify_password,
     hash_token,
+    verify_password,
 )
-
-from app.services.auth_session import (
-    AuthSessionService,
-    SessionCreationError,
-    InvalidRefreshTokenError,
-    SessionStorageError,
-)
-
 from app.database import get_db
 from app.models.user import User
-
 from app.schemas.auth import (
-    UserRegister,
     LoginRequest,
     LoginResponse,
+    UserRegister,
 )
-
 from app.schemas.user import UserResponse
-
+from app.services.auth_session import (
+    AuthSessionService,
+    InvalidRefreshTokenError,
+    SessionCreationError,
+    SessionStorageError,
+)
 
 # ============================================================
 # Logging
@@ -197,7 +188,10 @@ def get_refresh_session_user_id(
 )
 def register(
     data: UserRegister,
-    db: Session = Depends(get_db),
+    db: Annotated[
+    Session,
+    Depends(get_db),
+]
 ):
     """
     Register a new customer account.
@@ -271,7 +265,7 @@ def login(
     data: LoginRequest,
     request: Request,
     response: Response,
-    db: Session = Depends(get_db),
+    db: Annotated[Session, Depends(get_db)],
 ):
     """
     Authenticate a customer using email and password.
@@ -378,9 +372,10 @@ def login(
     response_model=UserResponse,
 )
 def get_me(
-    current_user: User = Depends(
-        get_current_user
-    ),
+    current_user: Annotated[
+        User,
+        Depends(get_current_user),
+    ],
 ):
     """
     Return the currently authenticated user.
@@ -396,11 +391,11 @@ def get_me(
 @router.post("/refresh")
 def refresh_token(
     response: Response,
+    db: Annotated[Session, Depends(get_db)],
     refresh_token: str | None = Cookie(
         default=None,
         alias="refresh_token",
     ),
-    db: Session = Depends(get_db),
 ):
     """
     Rotate the refresh token atomically.

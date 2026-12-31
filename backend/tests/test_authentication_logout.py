@@ -1,11 +1,10 @@
-import pytest
-from fastapi.testclient import TestClient
-from uuid import uuid4
 from unittest.mock import patch
+from uuid import uuid4
 
-from app.main import app
-from app.models.user import User
+import pytest
+
 from app.core.security import hash_password
+from app.models.user import User
 
 LOGIN_URL = "/auth/login"
 LOGOUT_URL = "/auth/logout"

@@ -32,12 +32,10 @@ This service does not authenticate passwords or OIDC identities.
 
 import logging
 import uuid
-
 from dataclasses import dataclass
 from typing import Literal
 
 from fastapi import Response
-
 from redis import Redis
 from redis.exceptions import RedisError
 
@@ -48,7 +46,6 @@ from app.core.security import (
     generate_refresh_token,
     hash_token,
 )
-
 
 logger = logging.getLogger(__name__)
 

@@ -1,3 +1,6 @@
+# backend\app\routers\dietary_requirement.py
+from typing import Annotated
+
 from fastapi import (
     APIRouter,
     Depends,
@@ -27,7 +30,10 @@ router = APIRouter(
 )
 def create_dietary_requirement(
     payload: DietaryRequirementCreate,
-    db: Session = Depends(get_db),
+    db: Annotated[
+        Session,
+        Depends(get_db),
+    ],
 ):
     name = payload.name.strip()
 
@@ -62,7 +68,7 @@ def create_dietary_requirement(
     response_model=list[DietaryRequirementResponse],
 )
 def get_dietary_requirements(
-    db: Session = Depends(get_db),
+    db: Annotated[Session, Depends(get_db)],
 ):
     return db.query(
         DietaryRequirement
@@ -75,7 +81,7 @@ def get_dietary_requirements(
 )
 def get_dietary_requirement(
     dietary_requirement_id: int,
-    db: Session = Depends(get_db),
+    db: Annotated[Session, Depends(get_db)],
 ):
     dietary_requirement = (
         db.query(DietaryRequirement)
@@ -102,7 +108,7 @@ def get_dietary_requirement(
 def update_dietary_requirement(
     dietary_requirement_id: int,
     payload: DietaryRequirementUpdate,
-    db: Session = Depends(get_db),
+    db: Annotated[Session, Depends(get_db)],
 ):
     dietary_requirement = (
         db.query(DietaryRequirement)
@@ -153,7 +159,7 @@ def update_dietary_requirement(
 )
 def delete_dietary_requirement(
     dietary_requirement_id: int,
-    db: Session = Depends(get_db),
+    db: Annotated[Session, Depends(get_db)],
 ):
     dietary_requirement = (
         db.query(DietaryRequirement)

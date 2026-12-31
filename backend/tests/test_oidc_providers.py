@@ -1,5 +1,5 @@
-from urllib.parse import parse_qs, urlparse
 from unittest.mock import AsyncMock, Mock
+from urllib.parse import parse_qs, urlparse
 
 import pytest
 
@@ -8,7 +8,6 @@ from app.services.social_auth.base import (
     generate_login_values,
     pkce_s256_challenge,
 )
-
 
 # ---------------------------------------------------------
 # Constants

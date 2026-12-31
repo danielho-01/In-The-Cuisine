@@ -20,24 +20,19 @@ Session management belongs in:
     app/services/auth_session.py
 """
 
+import hashlib
 import os
 import secrets
-import hashlib
-
-from pathlib import Path
-
 from datetime import (
+    UTC,
     datetime,
     timedelta,
-    timezone,
 )
+from pathlib import Path
 
 import jwt
-
 from dotenv import load_dotenv
-
 from passlib.context import CryptContext
-
 
 # ============================================================
 # Environment configuration
@@ -109,7 +104,7 @@ def create_access_token(
     """
 
     expires_at = (
-        datetime.now(timezone.utc)
+        datetime.now(UTC)
         + timedelta(
             minutes=ACCESS_TOKEN_EXPIRE_MINUTES
         )

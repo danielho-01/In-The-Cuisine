@@ -4,18 +4,16 @@ from unittest.mock import patch
 
 import pytest
 import redis
-
 from fastapi import HTTPException, Request
 from fastapi.testclient import TestClient
 
-from app.main import app
 from app.core.rate_limit import (
-    check_rate_limit,
     MAX_LOGIN_ATTEMPTS,
-    WINDOW_SECONDS,
     RATE_LIMIT_SCRIPT,
+    WINDOW_SECONDS,
+    check_rate_limit,
 )
-
+from app.main import app
 
 client = TestClient(app)
 

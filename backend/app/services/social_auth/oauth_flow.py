@@ -1,27 +1,38 @@
+# backend/app/services/social_auth/oauth_flow.py
+
 """
 OAuth 2.0 / OpenID Connect authorization flow service.
 
 Supports:
-- Google OpenID Connect
-- Microsoft Entra ID
-- Authorization Code Flow with PKCE S256
-- OIDC nonce generation and verification
-- Redis-backed OAuth transactions
-- Atomic transaction validation and consumption
-- State-specific browser-binding security
+    - Google OpenID Connect.
+    - Microsoft Entra ID.
+    - Authorization Code Flow with PKCE S256.
+    - OIDC nonce generation and verification.
+    - Redis-backed OAuth transactions.
+    - Atomic transaction validation and consumption.
+    - State-specific browser-binding security.
+    - Provider-specific callback URI generation.
 
-This service orchestrates OAuth authentication.
+Responsibilities:
+    - Generate secure OAuth authorization parameters.
+    - Resolve the configured provider adapter.
+    - Construct provider-specific callback URIs.
+    - Validate redirect URI configuration.
+    - Store OAuth transactions in Redis.
+    - Validate and consume transactions atomically.
+    - Delegate authorization-code exchange.
+    - Delegate ID-token verification.
 
-Provider-specific operations are delegated to OIDCProvider.
-HTTP redirects and application sessions are handled elsewhere.
+HTTP redirects and application sessions are handled by
+the social authentication router.
 """
 
 import base64
 import hashlib
 import json
+import os
 import secrets
-
-from typing import Any, Dict, Optional, Tuple
+from typing import Any
 
 from app.core.redis import async_redis_client
 
@@ -30,9 +41,23 @@ from .providers import (
     get_provider_adapter,
 )
 
+# ============================================================
+# Configuration
+# ============================================================
+
+SUPPORTED_PROVIDERS = frozenset({
+    "google",
+    "microsoft",
+})
+
+OAUTH_CALLBACK_BASE_URL = os.getenv(
+    "OAUTH_CALLBACK_BASE_URL",
+    "http://localhost:8000/auth/social/callback",
+).rstrip("/")
+
 
 # ============================================================
-# Atomic OAuth transaction consumption
+# Atomic OAuth Transaction Consumption
 # ============================================================
 
 CONSUME_OAUTH_TRANSACTION_SCRIPT = """
@@ -66,7 +91,6 @@ if transaction.redirect_uri ~= expected_redirect_uri then
     return nil
 end
 
--- Ensure required transaction values exist before consumption.
 if type(transaction.code_verifier) ~= "string"
     or transaction.code_verifier == "" then
     return nil
@@ -77,7 +101,6 @@ if type(transaction.nonce) ~= "string"
     return nil
 end
 
--- Consume only after validation succeeds.
 redis.call("DEL", key)
 
 return raw
@@ -89,11 +112,11 @@ return raw
 # ============================================================
 
 class OAuthFlowError(Exception):
-    """Base exception for OAuth flow failures."""
+    """Base exception for OAuth authorization flow failures."""
 
 
 class InvalidOAuthStateError(OAuthFlowError):
-    """OAuth state is missing, invalid, expired, or consumed."""
+    """OAuth state is invalid, expired, or already consumed."""
 
 
 class MissingAuthorizationCodeError(OAuthFlowError):
@@ -101,11 +124,11 @@ class MissingAuthorizationCodeError(OAuthFlowError):
 
 
 class ProviderMismatchError(OAuthFlowError):
-    """The callback provider does not match the OAuth transaction."""
+    """The callback provider does not match the stored transaction."""
 
 
 class RedirectURIMismatchError(OAuthFlowError):
-    """The configured provider redirect URI does not match the flow."""
+    """The callback URI does not match trusted provider configuration."""
 
 
 # ============================================================
@@ -114,20 +137,32 @@ class RedirectURIMismatchError(OAuthFlowError):
 
 class OAuthFlowService:
     """
-    Manage OAuth authorization-code transactions.
+    Manage secure OAuth authorization-code transactions.
 
-    Responsibilities:
-    - Generate cryptographically secure OAuth parameters.
-    - Generate PKCE S256 verifiers and challenges.
-    - Store temporary OAuth transactions in Redis.
-    - Validate browser binding before transaction consumption.
-    - Enforce single-use OAuth transactions.
-    - Delegate token exchange and verification to providers.
+    Security responsibilities:
+        - Generate cryptographically secure OAuth parameters.
+        - Generate PKCE S256 verifier/challenge pairs.
+        - Validate provider-specific callback URIs.
+        - Store hashed browser-binding secrets.
+        - Atomically validate and consume OAuth transactions.
+        - Enforce single-use authorization state.
+        - Delegate ID-token verification to trusted adapters.
     """
 
     TRANSACTION_TTL_SECONDS = 600
 
-    def __init__(self, redis_client=None):
+    def __init__(
+        self,
+        redis_client=None,
+    ):
+        """
+        Initialize the OAuth flow service.
+
+        Args:
+            redis_client: Asynchronous Redis client.
+                Defaults to the shared application Redis client.
+        """
+
         self.redis = (
             redis_client
             if redis_client is not None
@@ -135,33 +170,111 @@ class OAuthFlowService:
         )
 
     # --------------------------------------------------------
-    # Secure random token generation
+    # Provider Validation
+    # --------------------------------------------------------
+
+    @staticmethod
+    def _validate_provider(
+        provider_name: str,
+    ) -> str:
+        """
+        Validate the requested OAuth provider.
+
+        Args:
+            provider_name: Provider identifier.
+
+        Returns:
+            str: Validated provider name.
+
+        Raises:
+            OAuthFlowError: If the provider is unsupported.
+        """
+
+        if provider_name not in SUPPORTED_PROVIDERS:
+            raise OAuthFlowError(
+                "Unsupported social authentication provider."
+            )
+
+        return provider_name
+
+    # --------------------------------------------------------
+    # Provider-Specific Callback URI
+    # --------------------------------------------------------
+
+    @classmethod
+    def get_callback_uri(
+        cls,
+        provider_name: str,
+    ) -> str:
+        """
+        Construct the trusted callback URI for a provider.
+
+        Args:
+            provider_name: Either 'google' or 'microsoft'.
+
+        Returns:
+            str: Provider-specific callback URI.
+
+        Examples:
+            Google:
+                http://localhost:8000/auth/social/callback/google
+
+            Microsoft:
+                http://localhost:8000/auth/social/callback/microsoft
+
+        Security:
+            Provider names are validated against an explicit allowlist.
+            Arbitrary redirect URI paths are not accepted.
+        """
+
+        provider = cls._validate_provider(
+            provider_name
+        )
+
+        return (
+            f"{OAUTH_CALLBACK_BASE_URL}/{provider}"
+        )
+
+    # --------------------------------------------------------
+    # Secure Token Generation
     # --------------------------------------------------------
 
     @staticmethod
     def _token() -> str:
+        """Generate a cryptographically secure random token."""
+
         return secrets.token_urlsafe(32)
 
     @classmethod
     def generate_state(cls) -> str:
+        """Generate a cryptographically secure OAuth state."""
+
         return cls._token()
 
     @classmethod
     def generate_nonce(cls) -> str:
+        """Generate a cryptographically secure OIDC nonce."""
+
         return cls._token()
 
     @classmethod
     def generate_browser_secret(cls) -> str:
+        """Generate a secure browser-binding secret."""
+
         return cls._token()
 
     # --------------------------------------------------------
-    # PKCE S256 generation
+    # PKCE S256 Generation
     # --------------------------------------------------------
 
     @staticmethod
-    def generate_pkce_pair() -> Tuple[str, str]:
+    def generate_pkce_pair() -> tuple[str, str]:
         """
-        Generate a PKCE verifier and its S256 challenge.
+        Generate a PKCE verifier and S256 challenge.
+
+        Returns:
+            tuple[str, str]:
+                The PKCE verifier and its SHA-256 challenge.
         """
 
         verifier = secrets.token_urlsafe(64)
@@ -179,18 +292,36 @@ class OAuthFlowService:
         return verifier, challenge
 
     # --------------------------------------------------------
-    # Redirect URI validation
+    # Redirect URI Validation
     # --------------------------------------------------------
 
-    @staticmethod
+    @classmethod
     def _validate_redirect_uri(
+        cls,
         adapter,
+        provider_name: str,
         redirect_uri: str,
     ) -> None:
         """
-        Ensure the provider and OAuth flow use the same
-        registered redirect URI.
+        Validate the callback URI against trusted configuration.
+
+        Args:
+            adapter: Configured OIDC provider adapter.
+            provider_name: Validated provider identifier.
+            redirect_uri: Callback URI supplied by the caller.
+
+        Raises:
+            RedirectURIMismatchError:
+                If the callback URI differs from the configured URI.
+
+        Security:
+            Both the application-generated callback URI and
+            provider adapter configuration must match exactly.
         """
+
+        expected_uri = cls.get_callback_uri(
+            provider_name
+        )
 
         if (
             not isinstance(redirect_uri, str)
@@ -200,36 +331,71 @@ class OAuthFlowService:
                 "OAuth redirect URI is required."
             )
 
-        if adapter.redirect_uri != redirect_uri:
+        if redirect_uri != expected_uri:
             raise RedirectURIMismatchError(
-                "OIDC redirect URI configuration mismatch."
+                "OAuth callback URI does not match the provider."
+            )
+
+        if adapter.redirect_uri != expected_uri:
+            raise RedirectURIMismatchError(
+                "OIDC provider redirect URI configuration mismatch."
             )
 
     # --------------------------------------------------------
-    # Initiate authorization flow
+    # Initiate Authorization Flow
     # --------------------------------------------------------
 
     async def get_authorization_endpoint_data(
         self,
         provider_name: str,
-        redirect_uri: str,
-    ) -> Dict[str, str]:
+        redirect_uri: str | None = None,
+    ) -> dict[str, str]:
         """
-        Generate authorization URL and store OAuth transaction.
+        Generate an OAuth authorization URL and persist the transaction.
+
+        Args:
+            provider_name: Google or Microsoft provider identifier.
+            redirect_uri: Optional callback URI supplied by the router.
+
+        Returns:
+            dict:
+                auth_url: Provider authorization URL.
+                state: Secure OAuth state.
+                browser_secret: Browser-binding secret.
+
+        Raises:
+            OAuthFlowError: If provider validation fails.
+            RedirectURIMismatchError: If callback configuration differs.
+
+        Security:
+            The browser secret is stored in Redis only as a hash.
+            The PKCE verifier and nonce are stored server-side.
         """
 
-        # 1. Retrieve configured provider.
-        adapter = get_provider_adapter(
+        provider = self._validate_provider(
             provider_name
         )
 
-        # 2. Validate redirect URI consistency.
-        self._validate_redirect_uri(
-            adapter,
-            redirect_uri,
+        adapter = get_provider_adapter(
+            provider
         )
 
-        # 3. Generate OAuth security parameters.
+        expected_uri = self.get_callback_uri(
+            provider
+        )
+
+        callback_uri = (
+            redirect_uri
+            if redirect_uri is not None
+            else expected_uri
+        )
+
+        self._validate_redirect_uri(
+            adapter,
+            provider,
+            callback_uri,
+        )
+
         state = self.generate_state()
         nonce = self.generate_nonce()
 
@@ -241,20 +407,15 @@ class OAuthFlowService:
             self.generate_browser_secret()
         )
 
-        # 4. Generate authorization URL using provider interface.
-        #
-        # OIDCProvider derives the PKCE S256 challenge
-        # from the supplied verifier.
         auth_url = await adapter.get_authorization_url(
             state=state,
             nonce=nonce,
             code_verifier=verifier,
         )
 
-        # 5. Store temporary OAuth transaction.
         transaction = {
-            "provider_name": provider_name,
-            "redirect_uri": redirect_uri,
+            "provider_name": provider,
+            "redirect_uri": callback_uri,
             "code_verifier": verifier,
             "nonce": nonce,
             "browser_secret_hash": self._hash(
@@ -275,7 +436,7 @@ class OAuthFlowService:
         }
 
     # --------------------------------------------------------
-    # Handle provider callback
+    # Handle Provider Callback
     # --------------------------------------------------------
 
     async def handle_provider_callback(
@@ -283,17 +444,33 @@ class OAuthFlowService:
         provider_name: str,
         code: str,
         state: str,
-        redirect_uri: str,
-        browser_secret: Optional[str] = None,
-    ) -> Tuple[SocialUser, str]:
+        redirect_uri: str | None = None,
+        browser_secret: str | None = None,
+    ) -> tuple[SocialUser, str]:
         """
         Validate and consume an OAuth transaction.
 
-        Then exchange the authorization code and verify
-        the provider ID token.
+        Args:
+            provider_name: OAuth provider identifier.
+            code: Authorization code returned by the provider.
+            state: OAuth state returned by the provider.
+            redirect_uri: Optional provider callback URI.
+            browser_secret: State-bound browser secret.
+
+        Returns:
+            tuple:
+                Verified social identity and expected OIDC nonce.
+
+        Raises:
+            MissingAuthorizationCodeError: Missing authorization code.
+            InvalidOAuthStateError: Invalid or consumed transaction.
+            RedirectURIMismatchError: Invalid callback URI.
+
+        Security:
+            The Redis transaction is consumed only after its
+            browser binding, provider, and redirect URI match.
         """
 
-        # 1. Validate callback parameters.
         if not isinstance(code, str) or not code.strip():
             raise MissingAuthorizationCodeError(
                 "Authorization code missing from provider callback."
@@ -312,25 +489,37 @@ class OAuthFlowService:
                 "Browser binding secret missing or invalid."
             )
 
-        # 2. Retrieve provider configuration.
-        adapter = get_provider_adapter(
+        provider = self._validate_provider(
             provider_name
         )
 
-        # 3. Verify redirect URI consistency.
-        self._validate_redirect_uri(
-            adapter,
-            redirect_uri,
+        adapter = get_provider_adapter(
+            provider
         )
 
-        # 4. Atomically validate and consume transaction.
+        expected_uri = self.get_callback_uri(
+            provider
+        )
+
+        callback_uri = (
+            redirect_uri
+            if redirect_uri is not None
+            else expected_uri
+        )
+
+        self._validate_redirect_uri(
+            adapter,
+            provider,
+            callback_uri,
+        )
+
         raw_transaction = await self.redis.eval(
             CONSUME_OAUTH_TRANSACTION_SCRIPT,
             1,
             f"oauth_txn:{state}",
             self._hash(browser_secret),
-            provider_name,
-            redirect_uri,
+            provider,
+            callback_uri,
         )
 
         if not raw_transaction:
@@ -338,7 +527,6 @@ class OAuthFlowService:
                 "OAuth transaction expired, invalid, or already consumed."
             )
 
-        # 5. Decode validated transaction.
         transaction = self._decode_transaction(
             raw_transaction
         )
@@ -353,59 +541,74 @@ class OAuthFlowService:
             "nonce",
         )
 
-        # 6. Exchange authorization code for provider tokens.
         tokens = await adapter.exchange_code_for_tokens(
             code=code,
             code_verifier=verifier,
         )
 
-        # 7. Verify ID token signature and claims.
         id_token = tokens.get("id_token")
         access_token = tokens.get("access_token")
-        
+
         if not isinstance(id_token, str) or not id_token:
             raise OAuthFlowError(
                 "OIDC token response does not contain a valid ID token."
             )
-        
+
         if not isinstance(access_token, str) or not access_token:
             raise OAuthFlowError(
                 "OIDC token response does not contain a valid access token."
             )
 
-        if not isinstance(id_token, str) or not id_token:
-            raise OAuthFlowError(
-                "OIDC token response does not contain a valid ID token."
-            )
-
-        # 8. Verify ID token signature and claims.
         social_user = await adapter.verify_id_token(
             id_token=id_token,
             access_token=access_token,
             nonce=nonce,
         )
-        
-        # Preserve existing router return contract.
+
         return social_user, nonce
 
     # --------------------------------------------------------
-    # Hash browser-binding secret
+    # Hash Browser-Binding Secret
     # --------------------------------------------------------
 
     @staticmethod
     def _hash(value: str) -> str:
+        """
+        Hash the browser-binding secret using SHA-256.
+
+        Args:
+            value: Raw browser-binding secret.
+
+        Returns:
+            str: SHA-256 hexadecimal digest.
+        """
+
         return hashlib.sha256(
             value.encode("utf-8")
         ).hexdigest()
 
     # --------------------------------------------------------
-    # Decode Redis transaction
+    # Decode Redis Transaction
     # --------------------------------------------------------
 
     @staticmethod
     def _decode_transaction(
         raw: Any,
-    ) -> Dict[str, Any]:
+    ) -> dict[str, Any]:
+        """
+        Decode a Redis OAuth transaction.
+
+        Args:
+            raw: Serialized JSON transaction.
+
+        Returns:
+            dict: Validated transaction structure.
+
+        Raises:
+            InvalidOAuthStateError:
+                If the payload is malformed or not a dictionary.
+        """
+
         try:
             transaction = json.loads(
                 raw
@@ -428,14 +631,29 @@ class OAuthFlowService:
         return transaction
 
     # --------------------------------------------------------
-    # Validate transaction fields
+    # Validate Transaction Fields
     # --------------------------------------------------------
 
     @staticmethod
     def _required_string(
-        transaction: Dict[str, Any],
+        transaction: dict[str, Any],
         key: str,
     ) -> str:
+        """
+        Retrieve a required non-empty OAuth transaction field.
+
+        Args:
+            transaction: Decoded OAuth transaction.
+            key: Required transaction field.
+
+        Returns:
+            str: Validated field value.
+
+        Raises:
+            InvalidOAuthStateError:
+                If the field is missing or invalid.
+        """
+
         value = transaction.get(
             key
         )

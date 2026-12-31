@@ -3,23 +3,19 @@ import asyncio
 import hmac
 import re
 import time
-
 from collections.abc import Mapping
 from typing import Any
 from urllib.parse import urlparse
 from uuid import UUID
 
 import httpx
-
 from jose import JWTError, jwt
 
 from .base import (
     IDTokenValidationError,
     SocialIdentityClaims,
 )
-
 from .discovery import OIDCDiscoveryClient
-
 
 # ---------------------------------------------------------
 # Constants
@@ -256,16 +252,20 @@ def _validate_email_claims(
 
     email = claims.get("email")
 
-    if email is not None:
-        if not isinstance(email, str) or not email.strip():
+    if email is not None and (
+        not isinstance(email, str) 
+        or not email.strip()
+        ):
             raise IDTokenValidationError(
                 "Invalid email claim"
             )
 
     email_verified = claims.get("email_verified")
 
-    if email_verified is not None:
-        if not isinstance(email_verified, bool):
+    if email_verified is not None and not isinstance(
+        email_verified, 
+        bool,
+    ):
             raise IDTokenValidationError(
                 "Invalid email_verified claim"
             )
@@ -288,11 +288,14 @@ def _validate_authorized_party(
 
     audience = claims.get("aud")
 
-    if isinstance(audience, list) and len(audience) > 1:
-        if azp != client_id:
-            raise IDTokenValidationError(
-                "Multiple audiences require a valid azp"
-            )
+    if (
+        isinstance(audience, list) 
+        and len(audience) > 1
+        and azp != client_id
+    ):
+        raise IDTokenValidationError(
+            "Multiple audiences require a valid azp"
+        )
 
 
 def _validate_temporal_claims(
@@ -314,14 +317,13 @@ def _validate_temporal_claims(
 
     nbf = claims.get("nbf")
 
-    if nbf is not None:
-        if (
-            isinstance(nbf, bool)
-            or not isinstance(nbf, int)
-        ):
-            raise IDTokenValidationError(
-                "Invalid ID token timestamp: nbf"
-            )
+    if nbf is not None and (
+        isinstance(nbf, bool)
+        or not isinstance(nbf, int)
+    ):
+        raise IDTokenValidationError(
+            "Invalid ID token timestamp: nbf"
+        )
 
 
 # ---------------------------------------------------------

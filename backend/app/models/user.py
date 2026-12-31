@@ -1,10 +1,10 @@
 from datetime import datetime
 
 from sqlalchemy import (
-    String,
+    DateTime,
     Index,
     Integer,
-    DateTime,
+    String,
     func,
 )
 from sqlalchemy.orm import (

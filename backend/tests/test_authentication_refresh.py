@@ -3,11 +3,10 @@ from unittest.mock import patch
 
 import pytest
 
-from app.models.user import User
 from app.core.roles import UserRole
 from app.core.security import hash_password, hash_token
+from app.models.user import User
 from app.routers.auth import redis_client
-
 
 TEST_PASSWORD = "SecurePassword123!"
 

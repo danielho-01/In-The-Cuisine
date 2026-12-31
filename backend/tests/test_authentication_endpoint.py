@@ -8,27 +8,25 @@ os.environ.setdefault(
 )
 
 from datetime import (
+    UTC,
     datetime,
     timedelta,
-    timezone,
 )
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import jwt
 import pytest
-
 from fastapi.testclient import TestClient
 
-from app.main import app
-from app.database import get_db
 from app.core.security import (
-    SECRET_KEY,
     ALGORITHM,
+    SECRET_KEY,
     create_access_token,
     hash_password,
 )
-
+from app.database import get_db
+from app.main import app
 
 # -----------------------------------------------------
 # Fixtures
@@ -82,7 +80,7 @@ def test_user():
             "CorrectPassword123!"
         ),
         role=0,
-        created_at=datetime.now(timezone.utc),
+        created_at=datetime.now(UTC),
         deleted_at=None,
     )
 
@@ -137,7 +135,7 @@ def test_me_with_invalid_token_returns_401(client):
 def test_me_with_expired_token_returns_401(client):
 
     expired_at = (
-        datetime.now(timezone.utc)
+        datetime.now(UTC)
         - timedelta(minutes=5)
     )
 

@@ -1,9 +1,7 @@
 import pytest
-
 from pydantic import ValidationError
 
 from app.schemas.auth import UserRegister
-
 
 VALID_PASSWORD = "SecurePassword123!"
 

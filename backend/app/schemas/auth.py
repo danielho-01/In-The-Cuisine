@@ -1,4 +1,5 @@
 import re
+
 import phonenumbers
 from pydantic import (
     BaseModel,
@@ -7,6 +8,7 @@ from pydantic import (
     field_validator,
     model_validator,
 )
+
 from app.schemas.user import UserResponse
 
 

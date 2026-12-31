@@ -1,11 +1,11 @@
 # backend\app\services\social_auth\discovery.py
+
 import asyncio
 import copy
 import json
 import math
 import re
 import time
-
 from collections.abc import Mapping
 from typing import Any
 from urllib.parse import urlsplit
@@ -71,7 +71,7 @@ def _validate_https_url(
     *,
     allowed_hosts: frozenset[str],
 ) -> str:
-    """Validate an HTTPS URL whose host is explicitly trusted."""
+    """Return a trusted HTTPS URL or raise an error if it is invalid."""
 
     if not isinstance(value, str) or not value:
         raise OIDCDiscoveryError(
@@ -137,10 +137,10 @@ def _resolve_provider_configuration(
     discovery_url: str,
 ) -> tuple[str, frozenset[str]]:
     """
-    Resolve trusted provider configuration.
+    Resolve the expected issuer and allowed hosts for a provider.
 
-    Only Google and tenant-specific Microsoft Entra
-    discovery URLs are supported.
+    Supports Google's fixed discovery URL and tenant-specific
+    Microsoft Entra discovery URLs.
     """
 
     if not isinstance(discovery_url, str) or not discovery_url:
@@ -187,7 +187,7 @@ def _validate_endpoint_path(
     *,
     expected_issuer: str,
 ) -> None:
-    """Validate complete OIDC endpoint URLs."""
+    """Require an endpoint URL to match the trusted provider configuration."""
 
     if expected_issuer == GOOGLE_ISSUER:
         expected_url = GOOGLE_ENDPOINTS.get(field)
@@ -252,7 +252,7 @@ def _validate_metadata(
     expected_issuer: str,
     allowed_hosts: frozenset[str],
 ) -> dict[str, Any]:
-    """Validate OIDC discovery metadata."""
+    """Validate discovery metadata and return it as a dictionary."""
 
     if not isinstance(payload, Mapping):
         raise OIDCDiscoveryError(
@@ -311,15 +311,17 @@ def _validate_metadata(
         "code_challenge_methods_supported"
     )
 
-    if pkce_methods is not None:
-        if (
-            not isinstance(pkce_methods, list)
-            or not all(isinstance(value, str) for value in pkce_methods)
-            or "S256" not in pkce_methods
-        ):
-            raise OIDCDiscoveryError(
-                "Provider does not advertise PKCE S256"
-            )
+    if pkce_methods is not None and (
+        not isinstance(pkce_methods, list)
+        or not all(
+            isinstance(value, str)
+            for value in pkce_methods
+        )
+        or "S256" not in pkce_methods
+    ):
+        raise OIDCDiscoveryError(
+            "Provider does not advertise PKCE S256"
+        )
 
     return metadata
 
@@ -343,16 +345,14 @@ class OIDCDiscoveryClient:
                 "Discovery cache TTL must be a positive integer"
             )
 
-        if isinstance(timeout, bool) or not isinstance(
-            timeout, (int, float)
-        ):
-            raise ValueError(
+        if isinstance(timeout, bool):
+            raise TypeError(
                 "Discovery HTTP timeout must be a positive finite number"
             )
 
         try:
             timeout_value = float(timeout)
-        except (OverflowError, ValueError) as exc:
+        except (TypeError, OverflowError, ValueError) as exc:
             raise ValueError(
                 "Discovery HTTP timeout must be a positive finite number"
             ) from exc

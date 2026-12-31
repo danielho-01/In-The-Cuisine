@@ -4,9 +4,7 @@ import os
 from unittest.mock import patch
 
 import pytest
-
 from fastapi.testclient import TestClient
-
 from sqlalchemy import (
     create_engine,
     text,
@@ -17,7 +15,6 @@ from sqlalchemy.orm import Session
 from app.database import get_db
 from app.main import app
 from app.models.user import User
-
 
 ALLOWED_TEST_DATABASE = "in_the_cuisine_test"
 

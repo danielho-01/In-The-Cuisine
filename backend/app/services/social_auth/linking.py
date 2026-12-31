@@ -1,6 +1,6 @@
 # backend/app/services/social_auth/linking.py
 
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
 from sqlalchemy import func, select
@@ -277,7 +277,7 @@ def link_social_identity(
             "Recent reauthentication is required"
         )
 
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
 
     if not (
         now - timedelta(minutes=5)

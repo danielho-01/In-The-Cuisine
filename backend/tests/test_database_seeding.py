@@ -1,12 +1,10 @@
 import pytest
-
-from sqlalchemy import select, func
+from sqlalchemy import func, select
 
 from app.database import SessionLocal
-
-from app.models.restaurant import Restaurant
-from app.models.menu_item import MenuItem
 from app.models.dietary_requirement import DietaryRequirement
+from app.models.menu_item import MenuItem
+from app.models.restaurant import Restaurant
 
 
 @pytest.fixture

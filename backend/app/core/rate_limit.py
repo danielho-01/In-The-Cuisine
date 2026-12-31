@@ -21,7 +21,6 @@ import hashlib
 import logging
 
 import redis
-
 from fastapi import (
     HTTPException,
     Request,
@@ -29,7 +28,6 @@ from fastapi import (
 )
 
 from app.core.redis import redis_client
-
 
 logger = logging.getLogger(__name__)
 

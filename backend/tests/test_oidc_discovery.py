@@ -3,8 +3,8 @@ import pytest
 
 from app.services.social_auth.discovery import (
     GOOGLE_DISCOVERY_URL,
-    GOOGLE_ISSUER,
     GOOGLE_ENDPOINT_HOSTS,
+    GOOGLE_ISSUER,
     MICROSOFT_ENDPOINT_HOSTS,
     OIDCDiscoveryError,
     _resolve_provider_configuration,

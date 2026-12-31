@@ -394,11 +394,18 @@ def test_invalid_cache_ttl_is_rejected(ttl_seconds):
 
 
 @pytest.mark.parametrize(
-    "timeout",
-    [0, -1, True, float("nan"), float("inf"), -float("inf")],
+    ("timeout", "expected_error"),
+    [
+        (0, ValueError),
+        (-1, ValueError),
+        (True, TypeError),
+        (float("nan"), ValueError),
+        (float("inf"), ValueError),
+        (-float("inf"), ValueError),
+    ],
 )
-def test_invalid_http_timeout_is_rejected(timeout):
-    with pytest.raises(ValueError, match="timeout"):
+def test_invalid_http_timeout_is_rejected(timeout, expected_error):
+    with pytest.raises(expected_error, match="timeout"):
         discovery.OIDCDiscoveryClient(
             discovery.GOOGLE_DISCOVERY_URL,
             timeout=timeout,

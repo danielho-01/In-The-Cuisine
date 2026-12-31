@@ -12,34 +12,30 @@ Supports:
 """
 
 import os
-from typing import Any
 from urllib.parse import urlencode
 
 import httpx
 
 from .base import (
     BaseOIDCProvider,
-    SocialProviderName,
+    InvalidTokenResponseError,
     OIDCTokenResponse,
     SocialIdentityClaims,
+    SocialProviderName,
     TokenEndpointError,
-    InvalidTokenResponseError,
     pkce_s256_challenge,
     validate_token_response,
 )
-
 from .discovery import (
     GOOGLE_DISCOVERY_URL,
     GOOGLE_ISSUER,
     OIDCDiscoveryClient,
 )
-
 from .verifier import (
     JWKSKeyCache,
     microsoft_expected_issuer,
     verify_oidc_id_token,
 )
-
 
 # ============================================================
 # Compatibility aliases

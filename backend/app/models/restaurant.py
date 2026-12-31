@@ -1,8 +1,8 @@
 from datetime import datetime
 
 from sqlalchemy import (
-    String,
     DateTime,
+    String,
     func,
 )
 from sqlalchemy.orm import (
