@@ -1,27 +1,27 @@
 # backend/app/routers/social_auth.py
-
 """
 Social authentication router for In The Cuisine.
 
 Supports:
-    - Google OpenID Connect and Microsoft Entra ID.
-    - OAuth 2.0 Authorization Code Flow with PKCE S256.
-    - OIDC nonce verification.
-    - Redis-backed atomic OAuth transactions.
-    - State-specific browser-binding cookies.
-    - Secure social identity resolution.
-    - Synchronous SQLAlchemy database transactions.
-    - Redis-backed application session issuance.
+- Google OpenID Connect and Microsoft Entra ID.
+- OAuth 2.0 Authorization Code Flow with PKCE S256.
+- OIDC nonce verification.
+- Redis-backed atomic OAuth transactions.
+- State-specific browser-binding cookies.
+- Secure social identity resolution and explicit account linking.
+- Synchronous SQLAlchemy database transactions.
+- Redis-backed application session issuance.
 
 Security:
-    - Only supported OAuth providers are accepted.
-    - OAuth callbacks require valid state and browser binding.
-    - OAuth transaction validation is delegated to OAuthFlowService.
-    - Database transactions are rolled back on failure.
-    - Authentication cookies are attached only after session creation.
-    - Partially created refresh sessions are revoked on failure.
+- Only supported OAuth providers are accepted.
+- OAuth callbacks require valid state and browser binding.
+- OAuth transaction validation is delegated to OAuthFlowService.
+- Database transactions are rolled back on failure.
+- Authentication cookies are attached only after session creation.
+- Partially created refresh sessions are revoked on failure.
 """
 
+from datetime import datetime, timedelta, timezone
 import logging
 import os
 import re
@@ -36,6 +36,7 @@ from starlette.concurrency import run_in_threadpool
 
 from app.core.redis import async_redis_client, redis_client
 from app.database import get_db
+from app.models.user import User
 from app.services.auth_session import (
     AuthSessionService,
     SessionCreationError,
@@ -45,7 +46,9 @@ from app.services.social_auth.base import SocialIdentityClaims, SocialProviderNa
 from app.services.social_auth.linking import (
     SocialAccountConflictError,
     SocialAccountError,
+    SocialAccountLinkError,
     authenticate_social_identity,
+    link_social_identity,
 )
 from app.services.social_auth.oauth_flow import (
     OAuthFlowError,
@@ -92,9 +95,11 @@ OAUTH_COOKIE_SAMESITE = "lax"
 
 OAUTH_COOKIE_PATH = "/auth/social"
 
+REAUTH_MAX_AGE = timedelta(minutes=5)
+
 
 # ============================================================
-# Shared Services
+# Shared Services & Dependencies
 # ============================================================
 
 auth_session_service = AuthSessionService(
@@ -117,6 +122,65 @@ def get_oauth_flow_service() -> OAuthFlowService:
     )
 
 
+def get_current_user(
+    request: Request,
+    db: Annotated[Session, Depends(get_db)],
+) -> User:
+    """
+    Resolve the authenticated user for explicit account linking.
+
+    Replace or wire this to your project's session/token auth dependency
+    so unauthenticated requests return 401 Unauthorized.
+    """
+
+    user_id = getattr(request.state, "user_id", None)
+    if isinstance(user_id, bool) or not isinstance(user_id, int):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Authentication is required to link a social account.",
+        )
+
+    user = db.get(User, user_id)
+    if user is None or user.deleted_at is not None:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Authenticated user account is unavailable.",
+        )
+
+    return user
+
+
+def _get_session_reauth_timestamp(
+    request: Request,
+    current_user: User,
+) -> datetime | None:
+    """
+    Extract a verified UTC reauthentication timestamp from the active session.
+
+    Wire this to your session/reauth store if your session tracks recent
+    password confirmation timestamps.
+    """
+
+    raw_reauth = getattr(request.state, "reauthenticated_at", None)
+    if isinstance(raw_reauth, datetime):
+        if raw_reauth.tzinfo is None or raw_reauth.utcoffset() is None:
+            return None
+        return raw_reauth.astimezone(timezone.utc)
+
+    # Fallback if your session object stores last_reauth_at on request.state.
+    if isinstance(raw_reauth, str) and raw_reauth:
+        try:
+            parsed = datetime.fromisoformat(raw_reauth)
+        except ValueError:
+            return None
+        if parsed.tzinfo is None or parsed.utcoffset() is None:
+            return None
+        return parsed.astimezone(timezone.utc)
+
+    _ = current_user
+    return None
+
+
 # ============================================================
 # Redirect Helpers
 # ============================================================
@@ -125,6 +189,7 @@ def frontend_redirect(
     path: str,
     *,
     error: str | None = None,
+    query_params: dict[str, str] | None = None,
 ) -> RedirectResponse:
     """
     Redirect the browser to the configured frontend.
@@ -132,6 +197,7 @@ def frontend_redirect(
     Args:
         path: Frontend route.
         error: Optional safe error identifier.
+        query_params: Optional safe non-sensitive query parameters.
 
     Returns:
         RedirectResponse:
@@ -139,9 +205,16 @@ def frontend_redirect(
     """
 
     url = f"{FRONTEND_URL}{path}"
+    params: dict[str, str] = {}
+
+    if query_params:
+        params.update(query_params)
 
     if error:
-        url = f"{url}?{urlencode({'error': error})}"
+        params["error"] = error
+
+    if params:
+        url = f"{url}?{urlencode(params)}"
 
     return RedirectResponse(
         url=url,
@@ -201,7 +274,7 @@ def login_failure(
 
 
 # ============================================================
-# Database Transaction Helper
+# Database Transaction Helpers
 # ============================================================
 
 def resolve_social_user_transaction(
@@ -229,12 +302,6 @@ def resolve_social_user_transaction(
             If account creation or identity resolution fails.
         SQLAlchemyError:
             If database operations fail.
-
-    Transaction handling:
-        - The linking service stages database changes.
-        - The transaction helper commits successful changes.
-        - Any exception triggers a rollback.
-        - The caller executes this function in a threadpool.
     """
 
     try:
@@ -251,6 +318,54 @@ def resolve_social_user_transaction(
 
         db.commit()
 
+        return user_id
+
+    except Exception:
+        db.rollback()
+        raise
+
+
+def link_social_user_transaction(
+    db: Session,
+    *,
+    link_user_id: int,
+    reauthenticated_at: datetime,
+    provider: SocialProviderName,
+    claims: SocialIdentityClaims,
+) -> int:
+    """
+    Link a verified social identity to an existing user inside a transaction.
+
+    Args:
+        db: Synchronous SQLAlchemy session.
+        link_user_id: Target authenticated user ID from the OAuth transaction.
+        reauthenticated_at: Verified UTC reauthentication timestamp.
+        provider: Google or Microsoft provider identifier.
+        claims: Previously verified social identity claims.
+
+    Returns:
+        int:
+            Linked customer's database ID.
+    """
+
+    try:
+        user = db.get(User, link_user_id)
+        if user is None:
+            raise SocialAccountLinkError(
+                "Authenticated customer account not found."
+            )
+
+        link_social_identity(
+            db,
+            authenticated_user=user,
+            reauthenticated_at=reauthenticated_at,
+            provider=provider,
+            claims=claims,
+        )
+
+        db.flush()
+        user_id = int(user.id)
+        db.commit()
         return user_id
 
     except Exception:
@@ -275,19 +390,6 @@ async def initiate_social_login(
 ) -> RedirectResponse:
     """
     Initiate Google or Microsoft authentication.
-
-    Args:
-        provider: Selected OAuth provider.
-        oauth_service: Injected OAuth flow service.
-
-    Returns:
-        RedirectResponse:
-            HTTP 302 redirect to the provider authorization endpoint.
-
-    Security:
-        - Rejects unsupported providers.
-        - Generates a state-bound browser cookie.
-        - Uses HttpOnly and SameSite cookie protections.
     """
 
     if provider not in SUPPORTED_PROVIDERS:
@@ -302,6 +404,7 @@ async def initiate_social_login(
         flow_data = await oauth_service.get_authorization_endpoint_data(
             provider_name=provider,
             redirect_uri=redirect_uri,
+            mode="login",
         )
 
     except Exception:
@@ -312,6 +415,86 @@ async def initiate_social_login(
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="Social authentication is currently unavailable.",
+        ) from None
+
+    state = flow_data["state"]
+    browser_secret = flow_data["browser_secret"]
+
+    response = RedirectResponse(
+        url=flow_data["auth_url"],
+        status_code=status.HTTP_302_FOUND,
+    )
+
+    response.set_cookie(
+        key=f"oauth_browser_{state}",
+        value=browser_secret,
+        httponly=True,
+        secure=OAUTH_COOKIE_SECURE,
+        samesite=OAUTH_COOKIE_SAMESITE,
+        max_age=600,
+        path=OAUTH_COOKIE_PATH,
+    )
+
+    return response
+
+
+# ============================================================
+# 1b. Initiate Explicit Social Account Link
+# ============================================================
+
+@router.get(
+    "/link/{provider}",
+    summary="Initiate explicit social account linking",
+)
+async def initiate_social_link(
+    provider: str,
+    request: Request,
+    current_user: Annotated[
+        User,
+        Depends(get_current_user),
+    ],
+    oauth_service: Annotated[
+        OAuthFlowService,
+        Depends(get_oauth_flow_service),
+    ],
+) -> RedirectResponse:
+    """
+    Initiate explicit Google or Microsoft account linking for an authenticated user.
+    """
+
+    if provider not in SUPPORTED_PROVIDERS:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Unsupported social authentication provider.",
+        )
+
+    reauth_at = _get_session_reauth_timestamp(request, current_user)
+    now = datetime.now(timezone.utc)
+    if reauth_at is None or not (now - REAUTH_MAX_AGE <= reauth_at <= now):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Recent reauthentication is required to link a social account.",
+        )
+
+    redirect_uri = f"{OAUTH_CALLBACK_BASE_URL}/{provider}"
+
+    try:
+        flow_data = await oauth_service.get_authorization_endpoint_data(
+            provider_name=provider,
+            redirect_uri=redirect_uri,
+            mode="link",
+            link_user_id=int(current_user.id),
+            reauthenticated_at=reauth_at,
+        )
+
+    except Exception:
+        logger.exception(
+            "Failed to generate OIDC account-linking authorization data."
+        )
+
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Social account linking is currently unavailable.",
         ) from None
 
     state = flow_data["state"]
@@ -362,29 +545,7 @@ async def social_login_callback(
     error: str | None = Query(default=None),
 ) -> RedirectResponse:
     """
-    Process a Google or Microsoft OIDC callback.
-
-    Args:
-        provider: Provider returning the authorization response.
-        request: Incoming HTTP request.
-        db: Synchronous SQLAlchemy session.
-        oauth_service: Injected OAuth flow service.
-        code: Authorization code returned by the provider.
-        returned_state: OAuth state returned by the provider.
-        error: Optional provider authentication error.
-
-    Returns:
-        RedirectResponse:
-            HTTP 303 redirect to the dashboard on success,
-            or the login page on failure.
-
-    Security:
-        - Validates provider and callback parameters.
-        - Requires a state-specific browser-binding cookie.
-        - Delegates OAuth transaction validation to OAuthFlowService.
-        - Resolves database identities in a worker thread.
-        - Creates application sessions only after database success.
-        - Revokes partially created sessions on failure.
+    Process a Google or Microsoft OIDC callback for login or explicit account linking.
     """
 
     # --------------------------------------------------------
@@ -459,7 +620,7 @@ async def social_login_callback(
     # --------------------------------------------------------
 
     try:
-        social_user, _expected_nonce = (
+        social_user, _expected_nonce, flow_context = (
             await oauth_service.handle_provider_callback(
                 provider_name=provider,
                 code=code,
@@ -490,8 +651,124 @@ async def social_login_callback(
             returned_state,
         )
 
+    flow_mode = flow_context.get("mode", "login")
+
     # --------------------------------------------------------
-    # 6. Resolve Social Identity
+    # 6a. Explicit Account Linking ("mode == 'link'")
+    # --------------------------------------------------------
+
+    if flow_mode == "link":
+        link_user_id = flow_context.get("link_user_id")
+        reauthenticated_at = flow_context.get("reauthenticated_at")
+
+        if (
+            isinstance(link_user_id, bool)
+            or not isinstance(link_user_id, int)
+            or not isinstance(reauthenticated_at, datetime)
+        ):
+            return login_failure(
+                "authentication_failed",
+                returned_state,
+            )
+
+        session_user_id = getattr(request.state, "user_id", None)
+        if session_user_id is not None and session_user_id != link_user_id:
+            logger.warning(
+                "Session user mismatch during explicit social account link."
+            )
+            return login_failure(
+                "authentication_failed",
+                returned_state,
+            )
+
+        try:
+            await run_in_threadpool(
+                link_social_user_transaction,
+                db,
+                link_user_id=link_user_id,
+                reauthenticated_at=reauthenticated_at,
+                provider=provider,
+                claims=social_user,
+            )
+
+        except SocialAccountLinkError:
+            logger.warning(
+                "Social account link rejected due to reauthentication or account state."
+            )
+            response = frontend_redirect(
+                "/dashboard",
+                error="reauth_required",
+            )
+            clear_browser_binding_cookie(response, returned_state)
+            return response
+
+        except SocialAccountConflictError:
+            logger.warning(
+                "Social account link conflict detected."
+            )
+            response = frontend_redirect(
+                "/dashboard",
+                error="account_conflict",
+            )
+            clear_browser_binding_cookie(response, returned_state)
+            return response
+
+        except SocialAccountError:
+            logger.warning(
+                "Social account validation failed during linking."
+            )
+            response = frontend_redirect(
+                "/dashboard",
+                error="account_validation_failed",
+            )
+            clear_browser_binding_cookie(response, returned_state)
+            return response
+
+        except IntegrityError:
+            logger.warning(
+                "Database integrity conflict during social account linking."
+            )
+            response = frontend_redirect(
+                "/dashboard",
+                error="database_conflict",
+            )
+            clear_browser_binding_cookie(response, returned_state)
+            return response
+
+        except SQLAlchemyError:
+            logger.exception(
+                "Database error during social account linking."
+            )
+            response = frontend_redirect(
+                "/dashboard",
+                error="database_error",
+            )
+            clear_browser_binding_cookie(response, returned_state)
+            return response
+
+        except Exception:
+            logger.exception(
+                "Unexpected error during social account linking."
+            )
+            response = frontend_redirect(
+                "/dashboard",
+                error="server_error",
+            )
+            clear_browser_binding_cookie(response, returned_state)
+            return response
+
+        response = frontend_redirect(
+            "/dashboard",
+            query_params={"linked": provider},
+        )
+        clear_browser_binding_cookie(
+            response,
+            returned_state,
+        )
+        return response
+
+    # --------------------------------------------------------
+    # 6b. Resolve Social Identity ("mode == 'login'")
     # --------------------------------------------------------
 
     try:
