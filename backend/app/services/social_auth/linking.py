@@ -1,15 +1,20 @@
-# backend\app\services\social_auth\linking.py
+# backend/app/services/social_auth/linking.py
+
 from datetime import datetime, timedelta, timezone
 from uuid import UUID
 
 from sqlalchemy import func, select
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import Session
 
 from app.core.roles import UserRole
 from app.models.social_identity import SocialIdentity
 from app.models.user import User
 
-from .base import AuthenticationError, SocialIdentityClaims, SocialProviderName
+from .base import (
+    AuthenticationError,
+    SocialIdentityClaims,
+    SocialProviderName,
+)
 
 
 class SocialAccountError(AuthenticationError):
@@ -28,92 +33,180 @@ class SocialAccountLinkError(SocialAccountError):
     """Explicit identity linking is not authorized or cannot proceed."""
 
 
-def _validate_identity(provider: SocialProviderName, claims: SocialIdentityClaims) -> None:
-    """Validate normalized, already-verified claims against the chosen provider."""
+def _validate_identity(
+    provider: SocialProviderName,
+    claims: SocialIdentityClaims,
+) -> None:
+    """Validate normalized, already-verified claims against the provider."""
+
     if provider not in ("google", "microsoft"):
         raise SocialAccountError("Unsupported social provider")
+
     if not isinstance(claims.subject, str) or not claims.subject.strip():
         raise SocialAccountError("Missing social identity subject")
+
     if not isinstance(claims.issuer, str) or not claims.issuer:
         raise SocialAccountError("Missing social identity issuer")
 
     if provider == "google":
         if claims.issuer != "https://accounts.google.com":
             raise SocialAccountError("Unexpected Google issuer")
+
     else:
         prefix = "https://login.microsoftonline.com/"
         suffix = "/v2.0"
-        if not claims.issuer.startswith(prefix) or not claims.issuer.endswith(suffix):
+
+        if (
+            not claims.issuer.startswith(prefix)
+            or not claims.issuer.endswith(suffix)
+        ):
             raise SocialAccountError("Unexpected Microsoft issuer")
+
         tenant = claims.issuer[len(prefix):-len(suffix)]
+
         try:
             if str(UUID(tenant)) != tenant:
                 raise ValueError("Noncanonical tenant ID")
+
         except ValueError as exc:
-            raise SocialAccountError("Invalid Microsoft tenant issuer") from exc
+            raise SocialAccountError(
+                "Invalid Microsoft tenant issuer"
+            ) from exc
 
 
-async def _find_identity(
-    db: AsyncSession, claims: SocialIdentityClaims
+def _find_identity(
+    db: Session,
+    claims: SocialIdentityClaims,
 ) -> SocialIdentity | None:
-    result = await db.execute(
+    """Find an existing social identity using issuer and subject."""
+
+    result = db.execute(
         select(SocialIdentity).where(
             SocialIdentity.issuer == claims.issuer,
             SocialIdentity.provider_user_id == claims.subject,
         )
     )
+
     return result.scalar_one_or_none()
 
 
-async def _get_active_user(db: AsyncSession, user_id: int) -> User:
-    user = await db.get(User, user_id)
+def _get_active_user(
+    db: Session,
+    user_id: int,
+) -> User:
+    """Retrieve an existing, non-deleted customer account."""
+
+    user = db.get(User, user_id)
+
     if user is None or user.deleted_at is not None:
-        raise SocialAccountError("Linked customer account is unavailable")
+        raise SocialAccountError(
+            "Linked customer account is unavailable"
+        )
+
     return user
 
 
-async def authenticate_social_identity(
-    db: AsyncSession,
+def authenticate_social_identity(
+    db: Session,
     *,
     provider: SocialProviderName,
     claims: SocialIdentityClaims,
     customer_name: str | None = None,
 ) -> User:
-    """Resolve an existing social login or stage a new social-only customer.
-
-    The caller must pass claims produced by successful ID-token verification.
-    This function flushes but never commits; the caller owns the transaction.
-    Concurrent uniqueness conflicts propagate as IntegrityError; the caller
-    must roll back and re-evaluate rather than blindly retrying creation.
     """
+    Resolve an existing social login or stage a new social-only customer.
+
+    Requirements:
+    - Claims must already have passed OIDC ID-token verification.
+    - Existing identities are resolved by issuer and subject.
+    - Existing email accounts are never automatically linked.
+    - New accounts require a verified email and customer name.
+    - Database changes are flushed but never committed.
+
+    Transaction ownership belongs to the caller.
+
+    Concurrent uniqueness conflicts propagate as IntegrityError.
+    The caller must roll back before attempting further database work.
+    """
+
     _validate_identity(provider, claims)
 
-    identity = await _find_identity(db, claims)
+    # --------------------------------------------------------
+    # 1. Check whether the social identity already exists
+    # --------------------------------------------------------
+
+    identity = _find_identity(db, claims)
+
     if identity is not None:
+
         if identity.provider != provider:
-            raise SocialAccountConflictError("Social provider mapping mismatch")
-        return await _get_active_user(db, identity.user_id)
+            raise SocialAccountConflictError(
+                "Social provider mapping mismatch"
+            )
 
-    if not isinstance(claims.email, str) or not claims.email.strip():
-        raise SocialAccountCreationError("Email is required for registration")
+        return _get_active_user(
+            db,
+            identity.user_id,
+        )
+
+    # --------------------------------------------------------
+    # 2. Validate registration requirements
+    # --------------------------------------------------------
+
+    if (
+        not isinstance(claims.email, str)
+        or not claims.email.strip()
+    ):
+        raise SocialAccountCreationError(
+            "Email is required for registration"
+        )
+
     if claims.email_verified is not True:
-        raise SocialAccountCreationError("Verified email is required for registration")
-    if not isinstance(customer_name, str) or not customer_name.strip():
-        raise SocialAccountCreationError("Customer name is required for registration")
-    name = customer_name.strip()
-    if len(name) > 100:
-        raise SocialAccountCreationError("Customer name is too long")
-    email = claims.email.strip()
-    if len(email) > 255:
-        raise SocialAccountCreationError("Customer email is too long")
+        raise SocialAccountCreationError(
+            "Verified email is required for registration"
+        )
 
-    result = await db.execute(
-        select(User.id).where(func.lower(User.email) == email.lower())
+    if (
+        not isinstance(customer_name, str)
+        or not customer_name.strip()
+    ):
+        raise SocialAccountCreationError(
+            "Customer name is required for registration"
+        )
+
+    name = customer_name.strip()
+
+    if len(name) > 100:
+        raise SocialAccountCreationError(
+            "Customer name is too long"
+        )
+
+    email = claims.email.strip()
+
+    if len(email) > 255:
+        raise SocialAccountCreationError(
+            "Customer email is too long"
+        )
+
+    # --------------------------------------------------------
+    # 3. Prevent automatic linking by email
+    # --------------------------------------------------------
+
+    result = db.execute(
+        select(User.id).where(
+            func.lower(User.email) == email.lower()
+        )
     )
+
     if result.first() is not None:
         raise SocialAccountConflictError(
-            "An account with this email exists; sign in and explicitly link it"
+            "An account with this email exists; "
+            "sign in and explicitly link it"
         )
+
+    # --------------------------------------------------------
+    # 4. Create the social-only customer
+    # --------------------------------------------------------
 
     user = User(
         name=name,
@@ -121,57 +214,123 @@ async def authenticate_social_identity(
         hashed_password=None,
         role=UserRole.CUSTOMER,
     )
+
     db.add(user)
-    await db.flush()
-    db.add(
-        SocialIdentity(
-            user_id=user.id,
-            provider=provider,
-            issuer=claims.issuer,
-            provider_user_id=claims.subject,
-            email=email,
-        )
+
+    # Flush to obtain the generated user ID.
+    # This does not commit the transaction.
+    db.flush()
+
+    # --------------------------------------------------------
+    # 5. Create the associated social identity
+    # --------------------------------------------------------
+
+    identity = SocialIdentity(
+        user_id=user.id,
+        provider=provider,
+        issuer=claims.issuer,
+        provider_user_id=claims.subject,
+        email=email,
     )
-    await db.flush()
+
+    db.add(identity)
+
+    db.flush()
+
     return user
 
 
-async def link_social_identity(
-    db: AsyncSession,
+def link_social_identity(
+    db: Session,
     *,
     authenticated_user: User,
     reauthenticated_at: datetime,
     provider: SocialProviderName,
     claims: SocialIdentityClaims,
 ) -> SocialIdentity:
-    """Stage an explicit social identity link after recent reauthentication.
-
-    The caller must independently verify the user's session, the freshness of
-    reauthentication, and the OIDC callback transaction before invoking this.
-    Never accept reauthenticated_at directly from an untrusted HTTP request.
     """
+    Stage an explicit social identity link after recent reauthentication.
+
+    Security requirements:
+    - The caller must verify the authenticated session.
+    - The caller must verify recent reauthentication.
+    - The caller must validate the OIDC callback transaction.
+    - The reauthentication timestamp must be trusted.
+    - Only active customer accounts may be linked.
+    - Existing identities cannot be transferred between users.
+
+    This function flushes but does not commit.
+    """
+
     _validate_identity(provider, claims)
+
+    # --------------------------------------------------------
+    # 1. Validate reauthentication timestamp
+    # --------------------------------------------------------
+
     if (
         not isinstance(reauthenticated_at, datetime)
         or reauthenticated_at.tzinfo is None
         or reauthenticated_at.utcoffset() is None
     ):
-        raise SocialAccountLinkError("Recent reauthentication is required")
+        raise SocialAccountLinkError(
+            "Recent reauthentication is required"
+        )
+
     now = datetime.now(timezone.utc)
-    if not (now - timedelta(minutes=5) <= reauthenticated_at <= now):
-        raise SocialAccountLinkError("Recent reauthentication is required")
+
+    if not (
+        now - timedelta(minutes=5)
+        <= reauthenticated_at
+        <= now
+    ):
+        raise SocialAccountLinkError(
+            "Recent reauthentication is required"
+        )
+
+    # --------------------------------------------------------
+    # 2. Validate the authenticated customer
+    # --------------------------------------------------------
+
     if authenticated_user.id is None:
-        raise SocialAccountLinkError("An authenticated customer is required")
+        raise SocialAccountLinkError(
+            "An authenticated customer is required"
+        )
 
-    user = await _get_active_user(db, authenticated_user.id)
+    user = _get_active_user(
+        db,
+        authenticated_user.id,
+    )
+
     if user.role != UserRole.CUSTOMER:
-        raise SocialAccountLinkError("Only customer accounts may be linked")
+        raise SocialAccountLinkError(
+            "Only customer accounts may be linked"
+        )
 
-    existing = await _find_identity(db, claims)
+    # --------------------------------------------------------
+    # 3. Check existing social identity
+    # --------------------------------------------------------
+
+    existing = _find_identity(
+        db,
+        claims,
+    )
+
     if existing is not None:
-        if existing.provider != provider or existing.user_id != user.id:
-            raise SocialAccountConflictError("Social identity is already linked")
+
+        if (
+            existing.provider != provider
+            or existing.user_id != user.id
+        ):
+            raise SocialAccountConflictError(
+                "Social identity is already linked"
+            )
+
         return existing
+
+    # --------------------------------------------------------
+    # 4. Create the explicit identity link
+    # --------------------------------------------------------
 
     identity = SocialIdentity(
         user_id=user.id,
@@ -180,6 +339,9 @@ async def link_social_identity(
         provider_user_id=claims.subject,
         email=claims.email,
     )
+
     db.add(identity)
-    await db.flush()
+
+    db.flush()
+
     return identity

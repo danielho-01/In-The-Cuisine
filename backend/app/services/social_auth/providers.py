@@ -1,7 +1,18 @@
 # backend/app/services/social_auth/providers.py
+"""
+Unified OpenID Connect provider implementations.
+
+Supports:
+- Google OpenID Connect
+- Microsoft Entra ID
+- Authorization Code Flow with PKCE S256
+- OIDC discovery
+- Secure authorization-code exchange
+- ID token verification
+"""
 
 import os
-from typing import Dict, Any, Optional
+from typing import Any
 from urllib.parse import urlencode
 
 import httpx
@@ -30,26 +41,28 @@ from .verifier import (
 )
 
 
-# Compatibility alias for services expecting SocialUser
+# ============================================================
+# Compatibility aliases
+# ============================================================
+
 SocialUser = SocialIdentityClaims
 
 
-# ---------------------------------------------------------
+# ============================================================
 # Shared OIDC Provider
-# ---------------------------------------------------------
+# ============================================================
 
 class OIDCProvider(BaseOIDCProvider):
     """
     Shared implementation for OIDC authentication providers.
 
     Responsibilities:
-    - Validate provider configuration
-    - Retrieve OIDC metadata asynchronously
-    - Generate authorization URLs
-    - Implement PKCE S256
-    - Exchange authorization codes
-    - Validate token endpoint responses
-    - Delegate ID token verification
+    - Validate provider configuration.
+    - Retrieve validated OIDC metadata.
+    - Generate authorization URLs using PKCE S256.
+    - Exchange authorization codes for tokens.
+    - Validate token endpoint responses.
+    - Verify ID tokens using the shared verifier.
     """
 
     def __init__(
@@ -63,58 +76,49 @@ class OIDCProvider(BaseOIDCProvider):
         scopes: str,
     ) -> None:
 
-        # -------------------------------------------------
-        # Configuration validation
-        # -------------------------------------------------
-
         required_values = {
             "client_id": client_id,
             "client_secret": client_secret,
             "redirect_uri": redirect_uri,
+            "discovery_url": discovery_url,
             "expected_issuer": expected_issuer,
             "scopes": scopes,
         }
 
         for name, value in required_values.items():
-            if (
-                not isinstance(value, str)
-                or not value.strip()
-            ):
+            if not isinstance(value, str) or not value.strip():
                 raise ValueError(
                     f"OIDC {name} is required"
                 )
 
-        self.client_id = client_id
+        self.client_id = client_id.strip()
         self.client_secret = client_secret
-        self.redirect_uri = redirect_uri
-        self.expected_issuer = expected_issuer
-        self.scopes = scopes
+        self.redirect_uri = redirect_uri.strip()
+        self.expected_issuer = expected_issuer.strip()
+        self.scopes = scopes.strip()
 
-        # -------------------------------------------------
-        # Shared discovery client
-        # -------------------------------------------------
-
+        # Shared OIDC discovery client.
         self.discovery = OIDCDiscoveryClient(
             discovery_url
         )
 
-        if self.discovery.expected_issuer != self.expected_issuer:
+        if (
+            self.discovery.expected_issuer
+            != self.expected_issuer
+        ):
             raise ValueError(
                 "OIDC discovery issuer configuration mismatch"
             )
 
-        # -------------------------------------------------
-        # Persistent JWKS cache
-        # -------------------------------------------------
-
+        # Persistent JWKS cache.
         self.key_cache = JWKSKeyCache(
             discovery=self.discovery,
             ttl_seconds=3600,
         )
 
-    # -----------------------------------------------------
+    # ========================================================
     # Authorization URL
-    # -----------------------------------------------------
+    # ========================================================
 
     async def get_authorization_url(
         self,
@@ -124,25 +128,25 @@ class OIDCProvider(BaseOIDCProvider):
         code_verifier: str,
     ) -> str:
         """
-        Generate an authorization URL using lazy OIDC discovery.
+        Generate an OIDC authorization URL.
+
+        The PKCE S256 challenge is derived from the verifier.
         """
 
-        if not isinstance(state, str) or not state:
+        if not isinstance(state, str) or not state.strip():
             raise ValueError(
                 "OIDC state is required"
             )
 
-        if not isinstance(nonce, str) or not nonce:
+        if not isinstance(nonce, str) or not nonce.strip():
             raise ValueError(
                 "OIDC nonce is required"
             )
 
-        # Validate verifier before constructing the request.
         code_challenge = pkce_s256_challenge(
             code_verifier
         )
 
-        # Retrieve validated metadata asynchronously.
         metadata = await self.discovery.get_metadata()
 
         authorization_endpoint = metadata[
@@ -166,9 +170,9 @@ class OIDCProvider(BaseOIDCProvider):
             f"{urlencode(params)}"
         )
 
-    # -----------------------------------------------------
+    # ========================================================
     # Authorization Code Exchange
-    # -----------------------------------------------------
+    # ========================================================
 
     async def exchange_code_for_tokens(
         self,
@@ -178,6 +182,8 @@ class OIDCProvider(BaseOIDCProvider):
     ) -> OIDCTokenResponse:
         """
         Exchange an authorization code for OIDC tokens.
+
+        Uses the registered redirect URI and PKCE verifier.
         """
 
         if not isinstance(code, str) or not code.strip():
@@ -185,18 +191,16 @@ class OIDCProvider(BaseOIDCProvider):
                 "Missing authorization code"
             )
 
-        # Validate PKCE verifier.
-        pkce_s256_challenge(code_verifier)
+        # Validate the PKCE verifier.
+        pkce_s256_challenge(
+            code_verifier
+        )
 
         metadata = await self.discovery.get_metadata()
 
         token_endpoint = metadata[
             "token_endpoint"
         ]
-
-        # -------------------------------------------------
-        # Token request
-        # -------------------------------------------------
 
         try:
             async with httpx.AsyncClient(
@@ -222,10 +226,6 @@ class OIDCProvider(BaseOIDCProvider):
                 "OIDC token exchange failed"
             ) from exc
 
-        # -------------------------------------------------
-        # Parse token response
-        # -------------------------------------------------
-
         try:
             payload = response.json()
 
@@ -234,50 +234,70 @@ class OIDCProvider(BaseOIDCProvider):
                 "OIDC token endpoint returned invalid JSON"
             ) from exc
 
-        # -------------------------------------------------
-        # Validate token response structure
-        # -------------------------------------------------
-
         return validate_token_response(
             payload
         )
 
-    # -----------------------------------------------------
+    # ========================================================
     # ID Token Verification
-    # -----------------------------------------------------
+    # ========================================================
 
     async def verify_id_token(
         self,
         *,
         id_token: str,
+        access_token: str,
         nonce: str,
     ) -> SocialIdentityClaims:
         """
-        Verify the provider's ID token.
+        Verify the provider ID token.
+
+        Delegates signature and claims validation to the
+        shared OIDC verifier.
         """
+
+        if not isinstance(id_token, str) or not id_token:
+            raise ValueError(
+                "OIDC ID token is required"
+            )
+
+        if not isinstance(nonce, str) or not nonce:
+            raise ValueError(
+                "OIDC nonce is required"
+            )
 
         return await verify_oidc_id_token(
             id_token=id_token,
+            access_token=access_token,
             nonce=nonce,
             client_id=self.client_id,
             discovery=self.discovery,
             key_cache=self.key_cache,
             expected_issuer=self.expected_issuer,
         )
-
-
-# ---------------------------------------------------------
+    
+# ============================================================
 # Google OIDC Provider
-# ---------------------------------------------------------
+# ============================================================
 
 class GoogleOIDCProvider(OIDCProvider):
-    """Google OpenID Connect authentication provider."""
+    """Google OpenID Connect provider."""
 
     def __init__(self) -> None:
+
         super().__init__(
-            client_id=os.getenv("GOOGLE_CLIENT_ID", ""),
-            client_secret=os.getenv("GOOGLE_CLIENT_SECRET", ""),
-            redirect_uri=os.getenv("GOOGLE_REDIRECT_URI", ""),
+            client_id=os.getenv(
+                "GOOGLE_CLIENT_ID",
+                "",
+            ),
+            client_secret=os.getenv(
+                "GOOGLE_CLIENT_SECRET",
+                "",
+            ),
+            redirect_uri=os.getenv(
+                "GOOGLE_REDIRECT_URI",
+                "",
+            ),
             discovery_url=GOOGLE_DISCOVERY_URL,
             expected_issuer=GOOGLE_ISSUER,
             scopes="openid email profile",
@@ -288,15 +308,19 @@ class GoogleOIDCProvider(OIDCProvider):
         return "google"
 
 
-# ---------------------------------------------------------
+# ============================================================
 # Microsoft Entra ID OIDC Provider
-# ---------------------------------------------------------
+# ============================================================
 
 class MicrosoftEntraOIDCProvider(OIDCProvider):
     """Microsoft Entra ID OpenID Connect provider."""
 
     def __init__(self) -> None:
-        tenant = os.getenv("MICROSOFT_TENANT_ID", "")
+
+        tenant = os.getenv(
+            "MICROSOFT_TENANT_ID",
+            "",
+        ).strip()
 
         if not tenant:
             raise ValueError(
@@ -322,9 +346,18 @@ class MicrosoftEntraOIDCProvider(OIDCProvider):
         )
 
         super().__init__(
-            client_id=os.getenv("MICROSOFT_CLIENT_ID", ""),
-            client_secret=os.getenv("MICROSOFT_CLIENT_SECRET", ""),
-            redirect_uri=os.getenv("MICROSOFT_REDIRECT_URI", ""),
+            client_id=os.getenv(
+                "MICROSOFT_CLIENT_ID",
+                "",
+            ),
+            client_secret=os.getenv(
+                "MICROSOFT_CLIENT_SECRET",
+                "",
+            ),
+            redirect_uri=os.getenv(
+                "MICROSOFT_REDIRECT_URI",
+                "",
+            ),
             discovery_url=discovery_url,
             expected_issuer=expected_issuer,
             scopes="openid email profile",
@@ -337,15 +370,28 @@ class MicrosoftEntraOIDCProvider(OIDCProvider):
         return "microsoft"
 
 
-# ---------------------------------------------------------
+# ============================================================
 # Provider Adapter Factory
-# ---------------------------------------------------------
+# ============================================================
 
-def get_provider_adapter(provider_name: str) -> BaseOIDCProvider:
-    """Factory function to retrieve the correct OIDC provider adapter."""
+def get_provider_adapter(
+    provider_name: str,
+) -> BaseOIDCProvider:
+    """
+    Return the configured OIDC provider adapter.
+
+    Supported providers:
+    - google
+    - microsoft
+    """
+
     if provider_name == "google":
         return GoogleOIDCProvider()
-    elif provider_name == "microsoft":
+
+    if provider_name == "microsoft":
         return MicrosoftEntraOIDCProvider()
-    else:
-        raise ValueError(f"Unsupported social authentication provider: '{provider_name}'")
+
+    raise ValueError(
+        f"Unsupported social authentication provider: "
+        f"'{provider_name}'"
+    )

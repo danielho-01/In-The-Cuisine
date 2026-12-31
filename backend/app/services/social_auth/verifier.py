@@ -435,6 +435,7 @@ def _validate_microsoft_tenant(
 async def verify_oidc_id_token(
     *,
     id_token: str,
+    access_token: str,
     nonce: str,
     client_id: str,
     discovery: OIDCDiscoveryClient,
@@ -469,6 +470,14 @@ async def verify_oidc_id_token(
     if not isinstance(client_id, str) or not client_id:
         raise IDTokenValidationError(
             "Missing OIDC client ID"
+        )
+
+    if (
+        not isinstance(access_token, str)
+        or not access_token
+    ):
+        raise IDTokenValidationError(
+            "Missing OIDC access token"
         )
 
     if (
@@ -561,6 +570,7 @@ async def verify_oidc_id_token(
             algorithms=ALLOWED_ALGORITHMS,
             audience=client_id,
             issuer=expected_issuer,
+            access_token=access_token,
             options={
                 "verify_signature": True,
                 "verify_aud": True,
