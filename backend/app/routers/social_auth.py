@@ -21,10 +21,10 @@ Security:
 - Partially created refresh sessions are revoked on failure.
 """
 
-from datetime import datetime, timedelta, timezone
 import logging
 import os
 import re
+from datetime import UTC, datetime, timedelta
 from typing import Annotated
 from urllib.parse import urlencode
 
@@ -165,7 +165,7 @@ def _get_session_reauth_timestamp(
     if isinstance(raw_reauth, datetime):
         if raw_reauth.tzinfo is None or raw_reauth.utcoffset() is None:
             return None
-        return raw_reauth.astimezone(timezone.utc)
+        return raw_reauth.astimezone(UTC)
 
     # Fallback if your session object stores last_reauth_at on request.state.
     if isinstance(raw_reauth, str) and raw_reauth:
@@ -175,7 +175,7 @@ def _get_session_reauth_timestamp(
             return None
         if parsed.tzinfo is None or parsed.utcoffset() is None:
             return None
-        return parsed.astimezone(timezone.utc)
+        return parsed.astimezone(UTC)
 
     _ = current_user
     return None
@@ -469,7 +469,7 @@ async def initiate_social_link(
         )
 
     reauth_at = _get_session_reauth_timestamp(request, current_user)
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     if reauth_at is None or not (now - REAUTH_MAX_AGE <= reauth_at <= now):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,

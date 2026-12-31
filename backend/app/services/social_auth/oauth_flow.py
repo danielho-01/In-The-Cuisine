@@ -27,11 +27,11 @@ the social authentication router.
 """
 
 import base64
-from datetime import datetime, timezone
 import hashlib
 import json
 import os
 import secrets
+from datetime import UTC, datetime
 from typing import Any, Literal
 
 from app.core.redis import async_redis_client
@@ -373,7 +373,7 @@ class OAuthFlowService:
                 "Reauthentication timestamp must include timezone information."
             )
 
-        return dt.astimezone(timezone.utc).isoformat()
+        return dt.astimezone(UTC).isoformat()
 
     @staticmethod
     def _parse_reauth_timestamp(
@@ -398,7 +398,7 @@ class OAuthFlowService:
                 "OAuth link transaction timestamp is missing timezone info."
             )
 
-        return parsed.astimezone(timezone.utc)
+        return parsed.astimezone(UTC)
 
     # --------------------------------------------------------
     # Initiate Authorization Flow
