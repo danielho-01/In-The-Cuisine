@@ -186,6 +186,9 @@ def run_migrations_online() -> None:
 
             with context.begin_transaction():
                 context.run_migrations()
+            
+            # Explicitly commit the transaction so alembic_version and schema changes persist!
+            connection.commit()
 
     finally:
 

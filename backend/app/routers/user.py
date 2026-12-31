@@ -1,4 +1,5 @@
-from datetime import datetime
+from datetime import UTC, datetime
+from typing import Annotated
 
 from fastapi import (
     APIRouter,
@@ -10,8 +11,8 @@ from sqlalchemy.orm import Session
 from app.database import get_db
 from app.models.user import User
 from app.schemas.user import (
-    UserUpdate,
     UserResponse,
+    UserUpdate,
 )
 
 router = APIRouter(
@@ -25,7 +26,10 @@ router = APIRouter(
     response_model=list[UserResponse],
 )
 def get_users(
-    db: Session = Depends(get_db),
+    db: Annotated[
+        Session,
+        Depends(get_db),
+    ],
 ):
     return (
         db.query(User)
@@ -40,7 +44,10 @@ def get_users(
 )
 def get_user(
     user_id: int,
-    db: Session = Depends(get_db),
+    db: Annotated[
+        Session,
+        Depends(get_db),
+    ],
 ):
     user = (
         db.query(User)
@@ -67,7 +74,10 @@ def get_user(
 def update_user(
     user_id: int,
     data: UserUpdate,
-    db: Session = Depends(get_db),
+    db: Annotated[
+        Session,
+        Depends(get_db),
+    ],
 ):
     user = (
         db.query(User)
@@ -103,7 +113,10 @@ def update_user(
 )
 def delete_user(
     user_id: int,
-    db: Session = Depends(get_db),
+    db: Annotated[
+        Session,
+        Depends(get_db),
+    ],
 ):
     user = (
         db.query(User)
@@ -117,7 +130,7 @@ def delete_user(
             detail="User not found",
         )
 
-    user.deleted_at = datetime.utcnow()
+    user.deleted_at = datetime.now(UTC)
 
     db.commit()
 

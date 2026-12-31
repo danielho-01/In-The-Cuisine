@@ -1,10 +1,10 @@
-import pytest
-from fastapi.testclient import TestClient
+from unittest.mock import patch
 from uuid import uuid4
 
-from app.main import app
-from app.models.user import User
+import pytest
+
 from app.core.security import hash_password
+from app.models.user import User
 
 LOGIN_URL = "/auth/login"
 LOGOUT_URL = "/auth/logout"
@@ -13,12 +13,24 @@ PROTECTED_URL = "/auth/me"
 
 REFRESH_COOKIE = "refresh_token"
 
+
+@pytest.fixture(autouse=True)
+def disable_login_rate_limiting():
+    """
+    Disable login rate limiting for logout tests.
+    Redis-backed authentication sessions and security remain fully enabled.
+    """
+    with patch("app.routers.auth.check_rate_limit"):
+        yield
+
+
 @pytest.fixture
 def credentials(test_customer):
     return {
         "email": test_customer["email"],
         "password": test_customer["password"],
     }
+
 
 @pytest.fixture
 def test_customer(integration_db):
@@ -42,6 +54,7 @@ def test_customer(integration_db):
         "password": password,
     }
 
+
 def test_login_with_database_customer(integration_client, test_customer):
     response = integration_client.post(
         LOGIN_URL,
@@ -52,6 +65,7 @@ def test_login_with_database_customer(integration_client, test_customer):
     )
 
     assert response.status_code == 200, response.text
+
 
 def test_login_returns_200(integration_client, credentials):
     response = integration_client.post(
@@ -87,9 +101,7 @@ def test_refresh_after_logout_returns_401(
 
     assert login_response.status_code == 200
 
-    original_refresh_token = integration_client.cookies.get(
-        REFRESH_COOKIE
-    )
+    original_refresh_token = integration_client.cookies.get(REFRESH_COOKIE)
 
     assert original_refresh_token is not None
 
@@ -113,6 +125,7 @@ def test_protected_endpoint_without_credentials_returns_401(
 ):
     response = integration_client.get(PROTECTED_URL)
     assert response.status_code == 401
+
 
 def test_refresh_cookie_removed_after_logout(
     integration_client,

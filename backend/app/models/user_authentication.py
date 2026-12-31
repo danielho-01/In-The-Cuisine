@@ -1,7 +1,7 @@
 from sqlalchemy import (
+    ForeignKey,
     Integer,
     String,
-    ForeignKey,
     UniqueConstraint,
 )
 from sqlalchemy.orm import (

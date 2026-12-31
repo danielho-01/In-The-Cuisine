@@ -14,8 +14,6 @@ from sqlalchemy.orm import (
 )
 
 from app.database import Base
-from app.models.menu_item_dietary_requirement import MenuItemDietaryRequirement
-
 
 
 class MenuItem(Base):

@@ -1,16 +1,14 @@
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from unittest.mock import MagicMock
 
 import pytest
-
 from fastapi.testclient import TestClient
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 
-from app.main import app
-from app.database import get_db
 from app.core.roles import UserRole
 from app.core.security import verify_password
-
+from app.database import get_db
+from app.main import app
 
 # --------------------------------------------------
 # Test data
@@ -48,7 +46,7 @@ def mock_db():
         """
 
         user.id = 3
-        user.created_at = datetime.now(timezone.utc)
+        user.created_at = datetime.now(UTC)
 
     db.refresh.side_effect = simulate_refresh
 

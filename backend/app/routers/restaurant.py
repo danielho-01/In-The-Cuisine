@@ -2,6 +2,7 @@ from datetime import (
     UTC,
     datetime,
 )
+from typing import Annotated
 
 from fastapi import (
     APIRouter,
@@ -53,7 +54,10 @@ def get_restaurant_or_404(
 )
 def create_restaurant(
     data: RestaurantCreate,
-    db: Session = Depends(get_db),
+    db: Annotated[
+        Session,
+        Depends(get_db),
+    ],
 ):
     restaurant = Restaurant(
         **data.model_dump()
@@ -71,7 +75,10 @@ def create_restaurant(
     response_model=list[RestaurantResponse],
 )
 def get_restaurants(
-    db: Session = Depends(get_db),
+    db: Annotated[
+        Session,
+        Depends(get_db),
+    ],
 ):
     return (
         db.query(Restaurant)
@@ -88,7 +95,10 @@ def get_restaurants(
 )
 def get_restaurant(
     restaurant_id: int,
-    db: Session = Depends(get_db),
+    db: Annotated[
+        Session,
+        Depends(get_db),
+    ],
 ):
     return get_restaurant_or_404(
         restaurant_id,
@@ -103,7 +113,10 @@ def get_restaurant(
 def update_restaurant(
     restaurant_id: int,
     data: RestaurantUpdate,
-    db: Session = Depends(get_db),
+    db: Annotated[
+        Session,
+        Depends(get_db),
+    ],
 ):
     restaurant = get_restaurant_or_404(
         restaurant_id,
@@ -132,7 +145,10 @@ def update_restaurant(
 )
 def delete_restaurant(
     restaurant_id: int,
-    db: Session = Depends(get_db),
+    db: Annotated[
+        Session,
+        Depends(get_db),
+    ],
 ):
     restaurant = get_restaurant_or_404(
         restaurant_id,

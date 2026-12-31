@@ -1,12 +1,12 @@
+// frontend/src/pages/RegisterPage.tsx
 import React, { useState } from 'react';
 import type { FormEvent } from 'react';
 import { InputField } from '../components/forms/InputField';
 import { authService } from '../services/authService';
 import type { RegisterRequest } from '../types/auth';
 import { ApiError } from '../services/api';
-
-const UK_PHONE_REGEX = /^(?:(?:\+44\s?|0)(?:7\d{3}\s?\d{6}|[1-9]\d{2,4}\s?\d{3,6}))$/;
-const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+import { SocialLoginButtons } from '../components/auth/SocialLoginButtons';
+import { registerSchema } from '../schemas/auth/registerSchema';
 
 export default function RegisterPage() {
   const [formData, setFormData] = useState<RegisterRequest>({
@@ -30,67 +30,32 @@ export default function RegisterPage() {
     }
   };
 
-  const validate = (): boolean => {
-    const newErrors: Record<string, string> = {};
-
-    if (!formData.name.trim()) {
-      newErrors.name = 'Name must contain at least 2 characters.';
-    } else if (formData.name.trim().length < 2) {
-      newErrors.name = 'Name must contain at least 2 characters.';
-    }
-
-    if (!formData.email.trim()) {
-      newErrors.email = 'Email address is required.';
-    } else if (!EMAIL_REGEX.test(formData.email)) {
-      newErrors.email = 'Please enter a valid email address.';
-    }
-
-    if (!formData.phone_number.trim()) {
-      newErrors.phone_number = 'UK phone number is required.';
-    } else if (!UK_PHONE_REGEX.test(formData.phone_number)) {
-      newErrors.phone_number = 'Please enter a valid UK phone number (e.g., 07123456789 or +447123456789).';
-    }
-
-    if (!formData.password) {
-      newErrors.password = 'Password is required.';
-    } else {
-      if (formData.password.length < 12) {
-        newErrors.password = 'Password must contain at least 12 characters.';
-      }
-      if (!/[A-Z]/.test(formData.password)) {
-        newErrors.password = 'Password must contain an uppercase letter.';
-      }
-      if (!/[a-z]/.test(formData.password)) {
-        newErrors.password = 'Password must contain a lowercase letter.';
-      }
-      if (!/\d/.test(formData.password)) {
-        newErrors.password = 'Password must contain a number.';
-      }
-      if (!/[^A-Za-z0-9]/.test(formData.password)) {
-        newErrors.password = 'Password must contain a special character.';
-      }
-    }
-
-    if (formData.password !== formData.confirm_password) {
-      newErrors.confirm_password = 'Passwords do not match.';
-    }
-
-    setErrors(newErrors);
-    return Object.keys(newErrors).length === 0;
-  };
-
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
     setApiError(null);
 
-    if (!validate()) {
+    const result = registerSchema.safeParse(formData);
+
+    if (!result.success) {
+      const newErrors: Record<string, string> = {};
+
+      for (const issue of result.error.issues) {
+        const field = issue.path.join(".");
+
+        if (!newErrors[field]) {
+          newErrors[field] = issue.message;
+        }
+      }
+
+      setErrors(newErrors);
       return;
     }
 
+    setErrors({});
     setIsLoading(true);
 
     try {
-      await authService.register(formData);
+      await authService.register(result.data);
       setIsSuccess(true);
     } catch (error) {
       if (error instanceof ApiError) {
@@ -103,7 +68,7 @@ export default function RegisterPage() {
         setApiError(
           error instanceof Error
             ? error.message
-            : 'Registration failed. Please try again.'
+            : "Registration failed. Please try again."
         );
       }
     } finally {
@@ -203,6 +168,19 @@ export default function RegisterPage() {
           {isLoading ? 'Creating Account...' : 'Register'}
         </button>
       </form>
+
+      {/* Visual Divider */}
+      <div className="relative my-6">
+        <div className="absolute inset-0 flex items-center">
+          <div className="w-full border-t border-gray-300" />
+        </div>
+        <div className="relative flex justify-center text-sm">
+          <span className="px-2 bg-white text-gray-500">Or continue with</span>
+        </div>
+      </div>
+
+      {/* Social Authentication Providers */}
+      <SocialLoginButtons />
     </div>
   );
-};
+}

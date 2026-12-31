@@ -7,24 +7,16 @@
 
 
 from datetime import (
+    UTC,
     datetime,
-    timezone,
 )
 
 import pytest
-
 from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 
 from app.core.security import create_access_token
 from app.models.user import User
-
-from tests.conftest import (
-    integration_engine,
-    integration_db,
-    integration_client,
-)
-
 
 TEST_PASSWORD = "TestPassword123!"
 
@@ -65,12 +57,10 @@ def test_postgresql_email_uniqueness(
 
     # Use raw SQL to bypass EmailType normalization.
     # This checks the PostgreSQL unique index itself.
-    with pytest.raises(IntegrityError):
+    with pytest.raises(IntegrityError), integration_db.begin_nested():
 
-        with integration_db.begin_nested():
-
-            integration_db.execute(
-                text("""
+        integration_db.execute(
+            text("""
                     INSERT INTO users (
                         name,
                         email,
@@ -84,7 +74,7 @@ def test_postgresql_email_uniqueness(
                         0
                     )
                 """)
-            )
+        )
 
 
 # -----------------------------------------------------
@@ -117,6 +107,7 @@ def test_duplicate_registration(
 def test_deleted_user_cannot_login(
     integration_client,
     integration_db,
+    bypass_login_rate_limit,
 ):
 
     response = register_user(
@@ -137,7 +128,7 @@ def test_deleted_user_cannot_login(
     assert user is not None
 
     user.deleted_at = datetime.now(
-        timezone.utc
+        UTC
     )
 
     integration_db.flush()
@@ -194,7 +185,7 @@ def test_deleted_user_cannot_access_me(
     assert active_response.status_code == 200
 
     user.deleted_at = datetime.now(
-        timezone.utc
+        UTC
     )
 
     integration_db.flush()

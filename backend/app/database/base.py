@@ -1,20 +1,28 @@
+# backend/app/database/base.py
 import os
+from collections.abc import Generator
 
 from dotenv import load_dotenv
-
 from sqlalchemy import create_engine
 from sqlalchemy.orm import (
     DeclarativeBase,
+    Session,
     sessionmaker,
 )
 
 load_dotenv()
 
 DATABASE_URL = os.getenv("DATABASE_URL")
-if not DATABASE_URL:
-    raise ValueError("DATABASE_URL environment variable is not set")
 
-engine = create_engine(DATABASE_URL)
+if not DATABASE_URL:
+    raise ValueError(
+        "DATABASE_URL environment variable is not set"
+    )
+
+engine = create_engine(
+    DATABASE_URL,
+    pool_pre_ping=True,
+)
 
 SessionLocal = sessionmaker(
     autocommit=False,
@@ -22,14 +30,12 @@ SessionLocal = sessionmaker(
     bind=engine,
 )
 
-
 class Base(DeclarativeBase):
     pass
 
-
-def get_db():
+def get_db() -> Generator[Session, None, None]:
+    """Provide a synchronous SQLAlchemy session."""
     db = SessionLocal()
-
     try:
         yield db
     finally:
