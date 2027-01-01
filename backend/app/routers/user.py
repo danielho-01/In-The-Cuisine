@@ -31,11 +31,7 @@ def get_users(
         Depends(get_db),
     ],
 ):
-    return (
-        db.query(User)
-        .filter(User.deleted_at.is_(None))
-        .all()
-    )
+    return db.query(User).filter(User.deleted_at.is_(None)).all()
 
 
 @router.get(
@@ -79,11 +75,7 @@ def update_user(
         Depends(get_db),
     ],
 ):
-    user = (
-        db.query(User)
-        .filter(User.id == user_id)
-        .first()
-    )
+    user = db.query(User).filter(User.id == user_id).first()
 
     if not user:
         raise HTTPException(
@@ -91,9 +83,7 @@ def update_user(
             detail="User not found",
         )
 
-    update_data = data.model_dump(
-        exclude_unset=True
-    )
+    update_data = data.model_dump(exclude_unset=True)
 
     for field, value in update_data.items():
         setattr(
@@ -118,11 +108,7 @@ def delete_user(
         Depends(get_db),
     ],
 ):
-    user = (
-        db.query(User)
-        .filter(User.id == user_id)
-        .first()
-    )
+    user = db.query(User).filter(User.id == user_id).first()
 
     if not user:
         raise HTTPException(
@@ -134,8 +120,4 @@ def delete_user(
 
     db.commit()
 
-    return {
-        "message": "User deleted"
-    }
-
-
+    return {"message": "User deleted"}

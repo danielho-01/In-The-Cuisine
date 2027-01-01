@@ -50,6 +50,7 @@ router = APIRouter(
 # Helper: Retrieve Active Menu Item
 # ============================================================
 
+
 def get_menu_item_or_404(
     menu_item_id: int,
     db: Session,
@@ -91,6 +92,7 @@ def get_menu_item_or_404(
 # ============================================================
 # Create Menu Item
 # ============================================================
+
 
 @router.post(
     "/",
@@ -152,6 +154,7 @@ def create_menu_item(
 # List Menu Items
 # ============================================================
 
+
 @router.get(
     "/",
     response_model=list[MenuItemResponse],
@@ -185,6 +188,7 @@ def get_menu_items(
 # ============================================================
 # Retrieve Menu Item
 # ============================================================
+
 
 @router.get(
     "/{menu_item_id}",
@@ -221,6 +225,7 @@ def get_menu_item(
 # ============================================================
 # Update Menu Item
 # ============================================================
+
 
 @router.put(
     "/{menu_item_id}",
@@ -277,6 +282,7 @@ def update_menu_item(
 # Update Dietary Requirements
 # ============================================================
 
+
 @router.put(
     "/{menu_item_id}/dietary-requirements",
     response_model=MenuItemResponse,
@@ -311,17 +317,11 @@ def update_menu_item_dietary_requirements(
         db,
     )
 
-    requested_ids = set(
-        payload.dietary_requirement_ids
-    )
+    requested_ids = set(payload.dietary_requirement_ids)
 
     dietary_requirements = (
         db.query(DietaryRequirement)
-        .filter(
-            DietaryRequirement.id.in_(
-                requested_ids
-            )
-        )
+        .filter(DietaryRequirement.id.in_(requested_ids))
         .all()
     )
 
@@ -344,9 +344,10 @@ def update_menu_item_dietary_requirements(
 # Soft Delete Menu Item
 # ============================================================
 
+
 @router.delete(
     "/{menu_item_id}",
-   status_code=status.HTTP_204_NO_CONTENT,
+    status_code=status.HTTP_204_NO_CONTENT,
 )
 def delete_menu_item(
     menu_item_id: int,

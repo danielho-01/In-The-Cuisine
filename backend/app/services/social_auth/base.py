@@ -39,8 +39,10 @@ class SocialIdentityClaims:
 class AuthenticationError(Exception):
     """Base class for authentication flow errors."""
 
+
 class TokenEndpointError(AuthenticationError):
     """The token endpoint request failed or returned an error."""
+
 
 class InvalidTokenResponseError(AuthenticationError):
     """The token endpoint response was malformed or incomplete."""

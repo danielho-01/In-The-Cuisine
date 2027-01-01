@@ -68,9 +68,7 @@ GOOGLE_ISSUER = "https://accounts.google.com"
 
 TENANT_ID = "12345678-1234-5678-9abc-123456789abc"
 
-MICROSOFT_ISSUER = (
-    f"https://login.microsoftonline.com/{TENANT_ID}/v2.0"
-)
+MICROSOFT_ISSUER = f"https://login.microsoftonline.com/{TENANT_ID}/v2.0"
 
 KID = "local-test-key"
 
@@ -78,6 +76,7 @@ KID = "local-test-key"
 # ============================================================
 # Fake OIDC Discovery
 # ============================================================
+
 
 class FakeDiscovery:
     """
@@ -116,6 +115,7 @@ class FakeDiscovery:
 # ============================================================
 # Fake JWKS Cache
 # ============================================================
+
 
 class FakeKeyCache:
     """
@@ -166,6 +166,7 @@ class FakeKeyCache:
 # RSA / JWK Helpers
 # ============================================================
 
+
 def _b64_integer(value):
     """
     Convert an RSA integer into Base64URL encoding.
@@ -182,9 +183,7 @@ def _b64_integer(value):
         "big",
     )
 
-    return base64url_encode(
-        raw
-    ).decode("ascii")
+    return base64url_encode(raw).decode("ascii")
 
 
 def _calculate_at_hash(
@@ -204,24 +203,17 @@ def _calculate_at_hash(
         OAuth access token.
     """
 
-    digest = hashlib.sha256(
-        access_token.encode("ascii")
-    ).digest()
+    digest = hashlib.sha256(access_token.encode("ascii")).digest()
 
-    left_half = digest[
-        : len(digest) // 2
-    ]
+    left_half = digest[: len(digest) // 2]
 
-    return (
-        base64.urlsafe_b64encode(left_half)
-        .rstrip(b"=")
-        .decode("ascii")
-    )
+    return base64.urlsafe_b64encode(left_half).rstrip(b"=").decode("ascii")
 
 
 # ============================================================
 # RSA Signing Fixture
 # ============================================================
+
 
 @pytest.fixture(scope="module")
 def signing_keys():
@@ -249,21 +241,15 @@ def signing_keys():
         key_size=2048,
     )
 
-    public_numbers = (
-        private_key.public_key().public_numbers()
-    )
+    public_numbers = private_key.public_key().public_numbers()
 
     jwk = {
         "kty": "RSA",
         "kid": KID,
         "use": "sig",
         "alg": "RS256",
-        "n": _b64_integer(
-            public_numbers.n
-        ),
-        "e": _b64_integer(
-            public_numbers.e
-        ),
+        "n": _b64_integer(public_numbers.n),
+        "e": _b64_integer(public_numbers.e),
     }
 
     return private_key, jwk
@@ -272,6 +258,7 @@ def signing_keys():
 # ============================================================
 # JWT Claims Factory
 # ============================================================
+
 
 def _claims(
     issuer=GOOGLE_ISSUER,
@@ -294,9 +281,7 @@ def _claims(
         - Include optional verified email information.
     """
 
-    now = int(
-        time.time()
-    )
+    now = int(time.time())
 
     claims = {
         "iss": issuer,
@@ -309,9 +294,7 @@ def _claims(
         "email_verified": True,
     }
 
-    claims.update(
-        overrides
-    )
+    claims.update(overrides)
 
     return claims
 
@@ -319,6 +302,7 @@ def _claims(
 # ============================================================
 # JWT Signing Helper
 # ============================================================
+
 
 def _sign(
     private_key,
@@ -348,6 +332,7 @@ def _sign(
 # ============================================================
 # Production Verifier Helper
 # ============================================================
+
 
 async def _verify(
     token,
@@ -381,12 +366,8 @@ async def _verify(
         access_token=access_token,
         nonce=NONCE,
         client_id=CLIENT_ID,
-        discovery=FakeDiscovery(
-            issuer
-        ),
-        key_cache=FakeKeyCache(
-            jwk
-        ),
+        discovery=FakeDiscovery(issuer),
+        key_cache=FakeKeyCache(jwk),
         expected_issuer=issuer,
     )
 
@@ -394,6 +375,7 @@ async def _verify(
 # ============================================================
 # Google RS256 Verification
 # ============================================================
+
 
 @pytest.mark.asyncio
 async def test_valid_google_rs256_token(
@@ -434,6 +416,7 @@ async def test_valid_google_rs256_token(
 # Untrusted Signing Key
 # ============================================================
 
+
 @pytest.mark.asyncio
 async def test_token_signed_by_untrusted_key_is_rejected(
     signing_keys,
@@ -467,7 +450,6 @@ async def test_token_signed_by_untrusted_key_is_rejected(
         IDTokenValidationError,
         match="ID token validation failed",
     ):
-
         await _verify(
             token,
             trusted_jwk,
@@ -477,6 +459,7 @@ async def test_token_signed_by_untrusted_key_is_rejected(
 # ============================================================
 # Invalid Signed Claims
 # ============================================================
+
 
 @pytest.mark.parametrize(
     "changes",
@@ -520,15 +503,10 @@ async def test_invalid_signed_claims_are_rejected(
 
     token = _sign(
         private_key,
-        _claims(
-            **changes
-        ),
+        _claims(**changes),
     )
 
-    with pytest.raises(
-        IDTokenValidationError
-    ):
-
+    with pytest.raises(IDTokenValidationError):
         await _verify(
             token,
             jwk,
@@ -538,6 +516,7 @@ async def test_invalid_signed_claims_are_rejected(
 # ============================================================
 # Missing Required Claims
 # ============================================================
+
 
 @pytest.mark.parametrize(
     "missing",
@@ -572,19 +551,14 @@ async def test_missing_required_signed_claims_are_rejected(
 
     claims = _claims()
 
-    claims.pop(
-        missing
-    )
+    claims.pop(missing)
 
     token = _sign(
         private_key,
         claims,
     )
 
-    with pytest.raises(
-        IDTokenValidationError
-    ):
-
+    with pytest.raises(IDTokenValidationError):
         await _verify(
             token,
             jwk,
@@ -594,6 +568,7 @@ async def test_missing_required_signed_claims_are_rejected(
 # ============================================================
 # Microsoft Single-Tenant Verification
 # ============================================================
+
 
 @pytest.mark.asyncio
 async def test_valid_microsoft_single_tenant_token(
@@ -639,6 +614,7 @@ async def test_valid_microsoft_single_tenant_token(
 # Microsoft Tenant Mismatch
 # ============================================================
 
+
 @pytest.mark.asyncio
 async def test_microsoft_wrong_tenant_is_rejected(
     signing_keys,
@@ -657,11 +633,7 @@ async def test_microsoft_wrong_tenant_is_rejected(
 
     private_key, jwk = signing_keys
 
-    other_tenant = str(
-        UUID(
-            "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
-        )
-    )
+    other_tenant = str(UUID("aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"))
 
     claims = _claims(
         issuer=MICROSOFT_ISSUER,
@@ -677,7 +649,6 @@ async def test_microsoft_wrong_tenant_is_rejected(
         IDTokenValidationError,
         match="tenant mismatch",
     ):
-
         await _verify(
             token,
             jwk,
@@ -688,6 +659,7 @@ async def test_microsoft_wrong_tenant_is_rejected(
 # ============================================================
 # OIDC Access-Token Hash Verification
 # ============================================================
+
 
 @pytest.mark.asyncio
 async def test_valid_access_token_hash_is_accepted(
@@ -708,11 +680,7 @@ async def test_valid_access_token_hash_is_accepted(
 
     private_key, jwk = signing_keys
 
-    claims = _claims(
-        at_hash=_calculate_at_hash(
-            ACCESS_TOKEN
-        )
-    )
+    claims = _claims(at_hash=_calculate_at_hash(ACCESS_TOKEN))
 
     token = _sign(
         private_key,
@@ -748,11 +716,7 @@ async def test_invalid_access_token_hash_is_rejected(
 
     private_key, jwk = signing_keys
 
-    claims = _claims(
-        at_hash=_calculate_at_hash(
-            "different-access-token"
-        )
-    )
+    claims = _claims(at_hash=_calculate_at_hash("different-access-token"))
 
     token = _sign(
         private_key,
@@ -763,7 +727,6 @@ async def test_invalid_access_token_hash_is_rejected(
         IDTokenValidationError,
         match="ID token validation failed",
     ):
-
         await _verify(
             token,
             jwk,

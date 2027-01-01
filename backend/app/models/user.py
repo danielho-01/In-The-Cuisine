@@ -71,10 +71,11 @@ class User(Base):
     )
 
     social_identities = relationship(
-    "SocialIdentity",
-    back_populates="user",
-    cascade="all, delete-orphan",
-    passive_deletes=True,
+        "SocialIdentity",
+        back_populates="user",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
     )
-    
+
+
 Index("uq_users_email_lower", func.lower(User.email), unique=True)

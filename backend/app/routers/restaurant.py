@@ -59,9 +59,7 @@ def create_restaurant(
         Depends(get_db),
     ],
 ):
-    restaurant = Restaurant(
-        **data.model_dump()
-    )
+    restaurant = Restaurant(**data.model_dump())
 
     db.add(restaurant)
     db.commit()
@@ -80,13 +78,7 @@ def get_restaurants(
         Depends(get_db),
     ],
 ):
-    return (
-        db.query(Restaurant)
-        .filter(
-            Restaurant.deleted_at.is_(None)
-        )
-        .all()
-    )
+    return db.query(Restaurant).filter(Restaurant.deleted_at.is_(None)).all()
 
 
 @router.get(

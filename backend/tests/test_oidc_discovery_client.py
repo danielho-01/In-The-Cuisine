@@ -262,9 +262,7 @@ async def test_concurrent_requests_share_one_fetch(monkeypatch):
 
     monkeypatch.setattr(client, "_fetch_metadata", fake_fetch_metadata)
 
-    results = await asyncio.gather(
-        *(client.get_metadata() for _ in range(10))
-    )
+    results = await asyncio.gather(*(client.get_metadata() for _ in range(10)))
 
     assert calls == 1
     assert all(result == payload for result in results)
@@ -326,22 +324,17 @@ def _microsoft_discovery_url(tenant_id):
 
 
 def _microsoft_metadata(tenant_id):
-    issuer = (
-        f"https://login.microsoftonline.com/{tenant_id}/v2.0"
-    )
+    issuer = f"https://login.microsoftonline.com/{tenant_id}/v2.0"
     return {
         "issuer": issuer,
         "authorization_endpoint": (
-            f"https://login.microsoftonline.com/{tenant_id}"
-            "/oauth2/v2.0/authorize"
+            f"https://login.microsoftonline.com/{tenant_id}/oauth2/v2.0/authorize"
         ),
         "token_endpoint": (
-            f"https://login.microsoftonline.com/{tenant_id}"
-            "/oauth2/v2.0/token"
+            f"https://login.microsoftonline.com/{tenant_id}/oauth2/v2.0/token"
         ),
         "jwks_uri": (
-            f"https://login.microsoftonline.com/{tenant_id}"
-            "/discovery/v2.0/keys"
+            f"https://login.microsoftonline.com/{tenant_id}/discovery/v2.0/keys"
         ),
         "id_token_signing_alg_values_supported": ["RS256"],
         "code_challenge_methods_supported": ["S256"],
@@ -411,6 +404,7 @@ def test_invalid_http_timeout_is_rejected(timeout, expected_error):
             timeout=timeout,
         )
 
+
 @pytest.mark.asyncio
 async def test_client_fetches_valid_microsoft_metadata(monkeypatch):
     tenant_id = "12345678-1234-5678-9abc-123456789abc"
@@ -422,9 +416,7 @@ async def test_client_fetches_valid_microsoft_metadata(monkeypatch):
 
     _install_transport(monkeypatch, handler)
 
-    client = discovery.OIDCDiscoveryClient(
-        _microsoft_discovery_url(tenant_id)
-    )
+    client = discovery.OIDCDiscoveryClient(_microsoft_discovery_url(tenant_id))
 
     result = await client.get_metadata()
 

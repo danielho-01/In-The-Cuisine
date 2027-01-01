@@ -15,6 +15,7 @@ TEST_PASSWORD = "SecurePassword123!"
 # Fixtures
 # -----------------------------------------------------
 
+
 @pytest.fixture
 def test_user(integration_db):
     email = f"testrefresh-{uuid.uuid4().hex}@example.com"
@@ -67,14 +68,13 @@ def track_refresh_tokens():
     yield track
 
     for token in tokens:
-        redis_client.delete(
-            f"refresh_token:{hash_token(token)}"
-        )
+        redis_client.delete(f"refresh_token:{hash_token(token)}")
 
 
 # -----------------------------------------------------
 # Helper
 # -----------------------------------------------------
+
 
 def login_user(client, test_user, track_refresh_tokens):
     response = client.post(
@@ -85,9 +85,7 @@ def login_user(client, test_user, track_refresh_tokens):
         },
     )
 
-    track_refresh_tokens(
-        response.cookies.get("refresh_token")
-    )
+    track_refresh_tokens(response.cookies.get("refresh_token"))
 
     return response
 
@@ -95,6 +93,7 @@ def login_user(client, test_user, track_refresh_tokens):
 # -----------------------------------------------------
 # Test 1: Login sets refresh cookie
 # -----------------------------------------------------
+
 
 def test_login_sets_refresh_cookie(
     client,
@@ -114,16 +113,11 @@ def test_login_sets_refresh_cookie(
     assert "access_token" in data
     assert data["token_type"] == "bearer"
 
-    refresh_cookie = response.cookies.get(
-        "refresh_token"
-    )
+    refresh_cookie = response.cookies.get("refresh_token")
 
     assert refresh_cookie is not None
 
-    set_cookie = response.headers.get(
-        "set-cookie",
-        ""
-    ).lower()
+    set_cookie = response.headers.get("set-cookie", "").lower()
 
     assert "httponly" in set_cookie
     assert "samesite=lax" in set_cookie
@@ -132,6 +126,7 @@ def test_login_sets_refresh_cookie(
 # -----------------------------------------------------
 # Test 2: Refresh token rotation
 # -----------------------------------------------------
+
 
 def test_refresh_token_rotation_success(
     client,
@@ -147,27 +142,18 @@ def test_refresh_token_rotation_success(
 
     assert login_response.status_code == 200
 
-    initial_token = login_response.cookies.get(
-        "refresh_token"
-    )
+    initial_token = login_response.cookies.get("refresh_token")
 
     assert initial_token is not None
 
     # 2. Rotate refresh token
-    refresh_response = client.post(
-        "/auth/refresh"
-    )
+    refresh_response = client.post("/auth/refresh")
 
     assert refresh_response.status_code == 200
 
-    assert (
-        "access_token"
-        in refresh_response.json()
-    )
+    assert "access_token" in refresh_response.json()
 
-    new_token = refresh_response.cookies.get(
-        "refresh_token"
-    )
+    new_token = refresh_response.cookies.get("refresh_token")
 
     assert new_token is not None
     assert new_token != initial_token
@@ -177,34 +163,26 @@ def test_refresh_token_rotation_success(
     # 3. Reuse original token explicitly
     old_response = client.post(
         "/auth/refresh",
-        headers={
-            "Cookie": f"refresh_token={initial_token}"
-        },
+        headers={"Cookie": f"refresh_token={initial_token}"},
     )
 
-    assert old_response.status_code == 401, (
-        old_response.text
-    )
+    assert old_response.status_code == 401, old_response.text
 
     # 4. Verify rotated token still works
     valid_response = client.post(
         "/auth/refresh",
-        headers={
-            "Cookie": f"refresh_token={new_token}"
-        },
+        headers={"Cookie": f"refresh_token={new_token}"},
     )
 
-    assert valid_response.status_code == 200, (
-        valid_response.text
-    )
+    assert valid_response.status_code == 200, valid_response.text
 
-    track_refresh_tokens(
-        valid_response.cookies.get("refresh_token")
-    )
+    track_refresh_tokens(valid_response.cookies.get("refresh_token"))
+
 
 # -----------------------------------------------------
 # Test 3: Invalid refresh token
 # -----------------------------------------------------
+
 
 def test_invalid_refresh_token_rejected(client):
     client.cookies.set(
@@ -212,36 +190,30 @@ def test_invalid_refresh_token_rejected(client):
         "invalid_fake_token_string",
     )
 
-    response = client.post(
-        "/auth/refresh"
-    )
+    response = client.post("/auth/refresh")
 
     assert response.status_code == 401
 
-    assert response.json()["detail"] == (
-        "Invalid or expired refresh token"
-    )
+    assert response.json()["detail"] == ("Invalid or expired refresh token")
 
 
 # -----------------------------------------------------
 # Test 4: Missing refresh token
 # -----------------------------------------------------
 
+
 def test_missing_refresh_token_rejected(client):
-    response = client.post(
-        "/auth/refresh"
-    )
+    response = client.post("/auth/refresh")
 
     assert response.status_code == 401
 
-    assert response.json()["detail"] == (
-        "Refresh token missing"
-    )
+    assert response.json()["detail"] == ("Refresh token missing")
 
 
 # -----------------------------------------------------
 # Test 5: Logout revokes refresh token
 # -----------------------------------------------------
+
 
 def test_logout_revokes_refresh_token(
     client,
@@ -256,25 +228,17 @@ def test_logout_revokes_refresh_token(
 
     assert login_response.status_code == 200
 
-    original_token = login_response.cookies.get(
-        "refresh_token"
-    )
+    original_token = login_response.cookies.get("refresh_token")
 
     assert original_token is not None
 
-    logout_response = client.post(
-        "/auth/logout"
-    )
+    logout_response = client.post("/auth/logout")
 
     assert logout_response.status_code == 200
 
-    assert logout_response.json()["message"] == (
-        "Logged out successfully"
-    )
+    assert logout_response.json()["message"] == ("Logged out successfully")
 
-    assert client.cookies.get(
-        "refresh_token"
-    ) is None
+    assert client.cookies.get("refresh_token") is None
 
     # Attempt to reuse the revoked token.
     client.cookies.set(
@@ -282,9 +246,7 @@ def test_logout_revokes_refresh_token(
         original_token,
     )
 
-    response = client.post(
-        "/auth/refresh"
-    )
+    response = client.post("/auth/refresh")
 
     assert response.status_code == 401
 
@@ -292,6 +254,7 @@ def test_logout_revokes_refresh_token(
 # -----------------------------------------------------
 # Test 6: Refresh after logout
 # -----------------------------------------------------
+
 
 def test_refresh_after_logout_without_cookie(
     client,
@@ -306,18 +269,12 @@ def test_refresh_after_logout_without_cookie(
 
     assert login_response.status_code == 200
 
-    logout_response = client.post(
-        "/auth/logout"
-    )
+    logout_response = client.post("/auth/logout")
 
     assert logout_response.status_code == 200
 
-    response = client.post(
-        "/auth/refresh"
-    )
+    response = client.post("/auth/refresh")
 
     assert response.status_code == 401
 
-    assert response.json()["detail"] == (
-        "Refresh token missing"
-    )
+    assert response.json()["detail"] == ("Refresh token missing")

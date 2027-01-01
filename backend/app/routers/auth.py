@@ -15,6 +15,7 @@ Session management is delegated to AuthSessionService.
 Redis connection management belongs to app.core.redis.
 Cryptographic operations belong to app.core.security.
 """
+
 import logging
 import os
 from typing import Annotated
@@ -80,9 +81,7 @@ router = APIRouter(
 # Configuration
 # ============================================================
 
-COOKIE_SECURE = (
-    os.getenv("COOKIE_SECURE", "false").lower() == "true"
-)
+COOKIE_SECURE = os.getenv("COOKIE_SECURE", "false").lower() == "true"
 
 
 # ============================================================
@@ -101,6 +100,7 @@ auth_session_service = AuthSessionService(
 # ============================================================
 # Refresh-session lookup
 # ============================================================
+
 
 def get_refresh_session_user_id(
     raw_refresh_token: str,
@@ -125,14 +125,10 @@ def get_refresh_session_user_id(
     session_key = f"refresh_token:{token_hash}"
 
     try:
-        session_data = redis_client.hgetall(
-            session_key
-        )
+        session_data = redis_client.hgetall(session_key)
 
     except RedisError as exc:
-        logger.exception(
-            "Unable to read refresh session"
-        )
+        logger.exception("Unable to read refresh session")
 
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
@@ -158,9 +154,7 @@ def get_refresh_session_user_id(
         )
 
     try:
-        user_id = int(
-            session_data["user_id"]
-        )
+        user_id = int(session_data["user_id"])
 
     except (KeyError, TypeError, ValueError) as exc:
         raise HTTPException(
@@ -181,6 +175,7 @@ def get_refresh_session_user_id(
 # Register
 # ============================================================
 
+
 @router.post(
     "/register",
     response_model=UserResponse,
@@ -189,9 +184,9 @@ def get_refresh_session_user_id(
 def register(
     data: UserRegister,
     db: Annotated[
-    Session,
-    Depends(get_db),
-]
+        Session,
+        Depends(get_db),
+    ],
 ):
     """
     Register a new customer account.
@@ -199,13 +194,7 @@ def register(
 
     email = str(data.email).strip().lower()
 
-    existing_user = (
-        db.query(User)
-        .filter(
-            User.email == email
-        )
-        .first()
-    )
+    existing_user = db.query(User).filter(User.email == email).first()
 
     if existing_user:
         raise HTTPException(
@@ -217,9 +206,7 @@ def register(
         name=data.name,
         email=email,
         phone_number=data.phone_number,
-        hashed_password=hash_password(
-            data.password
-        ),
+        hashed_password=hash_password(data.password),
         role=UserRole.CUSTOMER,
     )
 
@@ -241,9 +228,7 @@ def register(
     except SQLAlchemyError as exc:
         db.rollback()
 
-        logger.exception(
-            "Database error during registration"
-        )
+        logger.exception("Database error during registration")
 
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
@@ -256,6 +241,7 @@ def register(
 # ============================================================
 # Login
 # ============================================================
+
 
 @router.post(
     "/login",
@@ -333,9 +319,7 @@ def login(
         SessionCreationError,
         SessionStorageError,
     ) as exc:
-        logger.exception(
-            "Unable to establish login session"
-        )
+        logger.exception("Unable to establish login session")
 
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
@@ -367,6 +351,7 @@ def login(
 # Current User
 # ============================================================
 
+
 @router.get(
     "/me",
     response_model=UserResponse,
@@ -387,6 +372,7 @@ def get_me(
 # ============================================================
 # Refresh Token
 # ============================================================
+
 
 @router.post("/refresh")
 def refresh_token(
@@ -419,9 +405,7 @@ def refresh_token(
     # 2. Resolve user from Redis session
     # --------------------------------------------------------
 
-    user_id = get_refresh_session_user_id(
-        refresh_token
-    )
+    user_id = get_refresh_session_user_id(refresh_token)
 
     # --------------------------------------------------------
     # 3. Verify user still exists and is active
@@ -459,9 +443,7 @@ def refresh_token(
         ) from exc
 
     except SessionCreationError as exc:
-        logger.exception(
-            "Unable to generate replacement refresh session"
-        )
+        logger.exception("Unable to generate replacement refresh session")
 
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
@@ -469,9 +451,7 @@ def refresh_token(
         ) from exc
 
     except SessionStorageError as exc:
-        logger.exception(
-            "Unable to rotate refresh token"
-        )
+        logger.exception("Unable to rotate refresh token")
 
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
@@ -501,6 +481,7 @@ def refresh_token(
 # Logout
 # ============================================================
 
+
 @router.post("/logout")
 def logout(
     response: Response,
@@ -523,11 +504,8 @@ def logout(
     # --------------------------------------------------------
 
     if refresh_token:
-
         try:
-            user_id = get_refresh_session_user_id(
-                refresh_token
-            )
+            user_id = get_refresh_session_user_id(refresh_token)
 
         except HTTPException as exc:
             if exc.status_code == status.HTTP_401_UNAUTHORIZED:
@@ -536,7 +514,6 @@ def logout(
                 raise
 
         if user_id is not None:
-
             try:
                 auth_session_service.revoke_refresh_token(
                     raw_refresh_token=refresh_token,
@@ -544,9 +521,7 @@ def logout(
                 )
 
             except SessionStorageError as exc:
-                logger.exception(
-                    "Unable to revoke refresh session"
-                )
+                logger.exception("Unable to revoke refresh session")
 
                 raise HTTPException(
                     status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
@@ -565,6 +540,4 @@ def logout(
     # 3. Return logout response
     # --------------------------------------------------------
 
-    return {
-        "message": "Logged out successfully"
-    }
+    return {"message": "Logged out successfully"}

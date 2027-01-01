@@ -1,27 +1,27 @@
-# backend/app/services/social_auth/oauth_flow.py
-
+# backend\app\services\social_auth\oauth_flow.py
 """
 OAuth 2.0 / OpenID Connect authorization flow service.
 
 Supports:
-    - Google OpenID Connect.
-    - Microsoft Entra ID.
-    - Authorization Code Flow with PKCE S256.
-    - OIDC nonce generation and verification.
-    - Redis-backed OAuth transactions.
-    - Atomic transaction validation and consumption.
-    - State-specific browser-binding security.
-    - Provider-specific callback URI generation.
+- Google OpenID Connect.
+- Microsoft Entra ID.
+- Authorization Code Flow with PKCE S256.
+- OIDC nonce generation and verification.
+- Redis-backed OAuth transactions.
+- Atomic transaction validation and consumption.
+- State-specific browser-binding security.
+- Provider-specific callback URI generation.
+- Explicit account linking flow metadata ("login" vs. "link").
 
 Responsibilities:
-    - Generate secure OAuth authorization parameters.
-    - Resolve the configured provider adapter.
-    - Construct provider-specific callback URIs.
-    - Validate redirect URI configuration.
-    - Store OAuth transactions in Redis.
-    - Validate and consume transactions atomically.
-    - Delegate authorization-code exchange.
-    - Delegate ID-token verification.
+- Generate secure OAuth authorization parameters.
+- Resolve the configured provider adapter.
+- Construct provider-specific callback URIs.
+- Validate redirect URI configuration.
+- Store OAuth transactions in Redis.
+- Validate and consume transactions atomically.
+- Delegate authorization-code exchange.
+- Delegate ID-token verification.
 
 HTTP redirects and application sessions are handled by
 the social authentication router.
@@ -32,7 +32,8 @@ import hashlib
 import json
 import os
 import secrets
-from typing import Any
+from datetime import UTC, datetime
+from typing import Any, Literal
 
 from app.core.redis import async_redis_client
 
@@ -45,10 +46,14 @@ from .providers import (
 # Configuration
 # ============================================================
 
-SUPPORTED_PROVIDERS = frozenset({
-    "google",
-    "microsoft",
-})
+FlowMode = Literal["login", "link"]
+
+SUPPORTED_PROVIDERS = frozenset(
+    {
+        "google",
+        "microsoft",
+    }
+)
 
 OAUTH_CALLBACK_BASE_URL = os.getenv(
     "OAUTH_CALLBACK_BASE_URL",
@@ -111,6 +116,7 @@ return raw
 # Exceptions
 # ============================================================
 
+
 class OAuthFlowError(Exception):
     """Base exception for OAuth authorization flow failures."""
 
@@ -135,18 +141,20 @@ class RedirectURIMismatchError(OAuthFlowError):
 # OAuth Flow Service
 # ============================================================
 
+
 class OAuthFlowService:
     """
-    Manage secure OAuth authorization-code transactions.
+        Manage secure OAuth authorization-code transactions.
 
-    Security responsibilities:
-        - Generate cryptographically secure OAuth parameters.
-        - Generate PKCE S256 verifier/challenge pairs.
-        - Validate provider-specific callback URIs.
-        - Store hashed browser-binding secrets.
-        - Atomically validate and consume OAuth transactions.
-        - Enforce single-use authorization state.
-        - Delegate ID-token verification to trusted adapters.
+        Security responsibilities:
+    - Generate cryptographically secure OAuth parameters.
+    - Generate PKCE S256 verifier/challenge pairs.
+    - Validate provider-specific callback URIs.
+    - Store hashed browser-binding secrets.
+    - Store flow mode and binding context for account linking.
+    - Atomically validate and consume OAuth transactions.
+    - Enforce single-use authorization state.
+    - Delegate ID-token verification to trusted adapters.
     """
 
     TRANSACTION_TTL_SECONDS = 600
@@ -163,11 +171,7 @@ class OAuthFlowService:
                 Defaults to the shared application Redis client.
         """
 
-        self.redis = (
-            redis_client
-            if redis_client is not None
-            else async_redis_client
-        )
+        self.redis = redis_client if redis_client is not None else async_redis_client
 
     # --------------------------------------------------------
     # Provider Validation
@@ -191,9 +195,7 @@ class OAuthFlowService:
         """
 
         if provider_name not in SUPPORTED_PROVIDERS:
-            raise OAuthFlowError(
-                "Unsupported social authentication provider."
-            )
+            raise OAuthFlowError("Unsupported social authentication provider.")
 
         return provider_name
 
@@ -227,13 +229,9 @@ class OAuthFlowService:
             Arbitrary redirect URI paths are not accepted.
         """
 
-        provider = cls._validate_provider(
-            provider_name
-        )
+        provider = cls._validate_provider(provider_name)
 
-        return (
-            f"{OAUTH_CALLBACK_BASE_URL}/{provider}"
-        )
+        return f"{OAUTH_CALLBACK_BASE_URL}/{provider}"
 
     # --------------------------------------------------------
     # Secure Token Generation
@@ -279,15 +277,9 @@ class OAuthFlowService:
 
         verifier = secrets.token_urlsafe(64)
 
-        digest = hashlib.sha256(
-            verifier.encode("utf-8")
-        ).digest()
+        digest = hashlib.sha256(verifier.encode("utf-8")).digest()
 
-        challenge = (
-            base64.urlsafe_b64encode(digest)
-            .rstrip(b"=")
-            .decode("ascii")
-        )
+        challenge = base64.urlsafe_b64encode(digest).rstrip(b"=").decode("ascii")
 
         return verifier, challenge
 
@@ -319,17 +311,10 @@ class OAuthFlowService:
             provider adapter configuration must match exactly.
         """
 
-        expected_uri = cls.get_callback_uri(
-            provider_name
-        )
+        expected_uri = cls.get_callback_uri(provider_name)
 
-        if (
-            not isinstance(redirect_uri, str)
-            or not redirect_uri.strip()
-        ):
-            raise RedirectURIMismatchError(
-                "OAuth redirect URI is required."
-            )
+        if not isinstance(redirect_uri, str) or not redirect_uri.strip():
+            raise RedirectURIMismatchError("OAuth redirect URI is required.")
 
         if redirect_uri != expected_uri:
             raise RedirectURIMismatchError(
@@ -342,6 +327,62 @@ class OAuthFlowService:
             )
 
     # --------------------------------------------------------
+    # Reauthentication Timestamp Validation
+    # --------------------------------------------------------
+
+    @staticmethod
+    def _normalize_reauth_timestamp(
+        reauthenticated_at: datetime | str | None,
+    ) -> str:
+        """Validate and normalize a timezone-aware reauthentication timestamp to UTC ISO-8601."""
+
+        if isinstance(reauthenticated_at, datetime):
+            dt = reauthenticated_at
+        elif isinstance(reauthenticated_at, str) and reauthenticated_at.strip():
+            try:
+                dt = datetime.fromisoformat(reauthenticated_at)
+            except ValueError as exc:
+                raise OAuthFlowError(
+                    "Invalid reauthentication timestamp format."
+                ) from exc
+        else:
+            raise OAuthFlowError(
+                "Recent reauthentication timestamp is required for account linking."
+            )
+
+        if dt.tzinfo is None or dt.utcoffset() is None:
+            raise OAuthFlowError(
+                "Reauthentication timestamp must include timezone information."
+            )
+
+        return dt.astimezone(UTC).isoformat()
+
+    @staticmethod
+    def _parse_reauth_timestamp(
+        raw_value: Any,
+    ) -> datetime:
+        """Parse a stored UTC ISO-8601 reauthentication timestamp from Redis."""
+
+        if not isinstance(raw_value, str) or not raw_value:
+            raise InvalidOAuthStateError(
+                "OAuth link transaction is missing reauthentication timestamp."
+            )
+
+        try:
+            parsed = datetime.fromisoformat(raw_value)
+        except ValueError as exc:
+            raise InvalidOAuthStateError(
+                "OAuth link transaction has an invalid reauthentication timestamp."
+            ) from exc
+
+        if parsed.tzinfo is None or parsed.utcoffset() is None:
+            raise InvalidOAuthStateError(
+                "OAuth link transaction timestamp is missing timezone info."
+            )
+
+        return parsed.astimezone(UTC)
+
+    # --------------------------------------------------------
     # Initiate Authorization Flow
     # --------------------------------------------------------
 
@@ -349,6 +390,10 @@ class OAuthFlowService:
         self,
         provider_name: str,
         redirect_uri: str | None = None,
+        *,
+        mode: FlowMode = "login",
+        link_user_id: int | None = None,
+        reauthenticated_at: datetime | str | None = None,
     ) -> dict[str, str]:
         """
         Generate an OAuth authorization URL and persist the transaction.
@@ -356,6 +401,9 @@ class OAuthFlowService:
         Args:
             provider_name: Google or Microsoft provider identifier.
             redirect_uri: Optional callback URI supplied by the router.
+            mode: OAuth flow mode ('login' or 'link').
+            link_user_id: Authenticated target user ID when mode is 'link'.
+            reauthenticated_at: UTC reauthentication timestamp when mode is 'link'.
 
         Returns:
             dict:
@@ -364,31 +412,44 @@ class OAuthFlowService:
                 browser_secret: Browser-binding secret.
 
         Raises:
-            OAuthFlowError: If provider validation fails.
+            OAuthFlowError: If provider, mode, or link parameters are invalid.
             RedirectURIMismatchError: If callback configuration differs.
 
         Security:
             The browser secret is stored in Redis only as a hash.
             The PKCE verifier and nonce are stored server-side.
+            Link target user ID and reauthentication time are bound to the state.
         """
 
-        provider = self._validate_provider(
-            provider_name
-        )
+        if mode not in ("login", "link"):
+            raise OAuthFlowError("Unsupported OAuth flow mode.")
 
-        adapter = get_provider_adapter(
-            provider
-        )
+        normalized_user_id: int | None = None
+        normalized_reauth_at: str | None = None
 
-        expected_uri = self.get_callback_uri(
-            provider
-        )
+        if mode == "link":
+            if (
+                isinstance(link_user_id, bool)
+                or not isinstance(link_user_id, int)
+                or link_user_id <= 0
+            ):
+                raise OAuthFlowError(
+                    "A valid authenticated user ID is required when mode is 'link'."
+                )
+            normalized_user_id = link_user_id
+            normalized_reauth_at = self._normalize_reauth_timestamp(reauthenticated_at)
+        elif link_user_id is not None or reauthenticated_at is not None:
+            raise OAuthFlowError(
+                "Link metadata cannot be provided when mode is 'login'."
+            )
 
-        callback_uri = (
-            redirect_uri
-            if redirect_uri is not None
-            else expected_uri
-        )
+        provider = self._validate_provider(provider_name)
+
+        adapter = get_provider_adapter(provider)
+
+        expected_uri = self.get_callback_uri(provider)
+
+        callback_uri = redirect_uri if redirect_uri is not None else expected_uri
 
         self._validate_redirect_uri(
             adapter,
@@ -399,13 +460,9 @@ class OAuthFlowService:
         state = self.generate_state()
         nonce = self.generate_nonce()
 
-        verifier, _challenge = (
-            self.generate_pkce_pair()
-        )
+        verifier, _challenge = self.generate_pkce_pair()
 
-        browser_secret = (
-            self.generate_browser_secret()
-        )
+        browser_secret = self.generate_browser_secret()
 
         auth_url = await adapter.get_authorization_url(
             state=state,
@@ -414,13 +471,14 @@ class OAuthFlowService:
         )
 
         transaction = {
+            "mode": mode,
+            "link_user_id": normalized_user_id,
+            "reauthenticated_at": normalized_reauth_at,
             "provider_name": provider,
             "redirect_uri": callback_uri,
             "code_verifier": verifier,
             "nonce": nonce,
-            "browser_secret_hash": self._hash(
-                browser_secret
-            ),
+            "browser_secret_hash": self._hash(browser_secret),
         }
 
         await self.redis.setex(
@@ -446,7 +504,7 @@ class OAuthFlowService:
         state: str,
         redirect_uri: str | None = None,
         browser_secret: str | None = None,
-    ) -> tuple[SocialUser, str]:
+    ) -> tuple[SocialUser, str, dict[str, Any]]:
         """
         Validate and consume an OAuth transaction.
 
@@ -459,7 +517,9 @@ class OAuthFlowService:
 
         Returns:
             tuple:
-                Verified social identity and expected OIDC nonce.
+                Verified social identity, expected OIDC nonce, and
+                flow context dict containing 'mode', 'link_user_id',
+                and 'reauthenticated_at'.
 
         Raises:
             MissingAuthorizationCodeError: Missing authorization code.
@@ -477,35 +537,18 @@ class OAuthFlowService:
             )
 
         if not isinstance(state, str) or not state:
-            raise InvalidOAuthStateError(
-                "OAuth state parameter missing from callback."
-            )
+            raise InvalidOAuthStateError("OAuth state parameter missing from callback.")
 
-        if (
-            not isinstance(browser_secret, str)
-            or not browser_secret
-        ):
-            raise InvalidOAuthStateError(
-                "Browser binding secret missing or invalid."
-            )
+        if not isinstance(browser_secret, str) or not browser_secret:
+            raise InvalidOAuthStateError("Browser binding secret missing or invalid.")
 
-        provider = self._validate_provider(
-            provider_name
-        )
+        provider = self._validate_provider(provider_name)
 
-        adapter = get_provider_adapter(
-            provider
-        )
+        adapter = get_provider_adapter(provider)
 
-        expected_uri = self.get_callback_uri(
-            provider
-        )
+        expected_uri = self.get_callback_uri(provider)
 
-        callback_uri = (
-            redirect_uri
-            if redirect_uri is not None
-            else expected_uri
-        )
+        callback_uri = redirect_uri if redirect_uri is not None else expected_uri
 
         self._validate_redirect_uri(
             adapter,
@@ -527,9 +570,32 @@ class OAuthFlowService:
                 "OAuth transaction expired, invalid, or already consumed."
             )
 
-        transaction = self._decode_transaction(
-            raw_transaction
-        )
+        transaction = self._decode_transaction(raw_transaction)
+
+        raw_mode = transaction.get("mode", "login")
+        if raw_mode not in ("login", "link"):
+            raise InvalidOAuthStateError(
+                "OAuth transaction contains an invalid flow mode."
+            )
+        mode: FlowMode = raw_mode
+
+        link_user_id: int | None = None
+        reauthenticated_at: datetime | None = None
+
+        if mode == "link":
+            raw_user_id = transaction.get("link_user_id")
+            if (
+                isinstance(raw_user_id, bool)
+                or not isinstance(raw_user_id, int)
+                or raw_user_id <= 0
+            ):
+                raise InvalidOAuthStateError(
+                    "OAuth link transaction is missing a valid user ID."
+                )
+            link_user_id = raw_user_id
+            reauthenticated_at = self._parse_reauth_timestamp(
+                transaction.get("reauthenticated_at")
+            )
 
         verifier = self._required_string(
             transaction,
@@ -565,7 +631,13 @@ class OAuthFlowService:
             nonce=nonce,
         )
 
-        return social_user, nonce
+        flow_context: dict[str, Any] = {
+            "mode": mode,
+            "link_user_id": link_user_id,
+            "reauthenticated_at": reauthenticated_at,
+        }
+
+        return social_user, nonce, flow_context
 
     # --------------------------------------------------------
     # Hash Browser-Binding Secret
@@ -583,9 +655,7 @@ class OAuthFlowService:
             str: SHA-256 hexadecimal digest.
         """
 
-        return hashlib.sha256(
-            value.encode("utf-8")
-        ).hexdigest()
+        return hashlib.sha256(value.encode("utf-8")).hexdigest()
 
     # --------------------------------------------------------
     # Decode Redis Transaction
@@ -610,9 +680,7 @@ class OAuthFlowService:
         """
 
         try:
-            transaction = json.loads(
-                raw
-            )
+            transaction = json.loads(raw)
 
         except (
             json.JSONDecodeError,
@@ -654,17 +722,11 @@ class OAuthFlowService:
                 If the field is missing or invalid.
         """
 
-        value = transaction.get(
-            key
-        )
+        value = transaction.get(key)
 
-        if (
-            not isinstance(value, str)
-            or not value
-        ):
+        if not isinstance(value, str) or not value:
             raise InvalidOAuthStateError(
-                "OAuth transaction contains an invalid "
-                f"{key.replace('_', ' ')}."
+                f"OAuth transaction contains an invalid {key.replace('_', ' ')}."
             )
 
         return value

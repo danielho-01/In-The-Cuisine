@@ -1,5 +1,5 @@
 ### On locally hosted PostgreSQL,
-### Create database: "in_the_cuisine_test" 
+### Create database: "in_the_cuisine_test"
 ### username: "postgres"
 ### password: "password"
 ### In .env:
@@ -41,6 +41,7 @@ def register_user(
 # Test 1: PostgreSQL email uniqueness
 # -----------------------------------------------------
 
+
 def test_postgresql_email_uniqueness(
     integration_db,
 ):
@@ -58,7 +59,6 @@ def test_postgresql_email_uniqueness(
     # Use raw SQL to bypass EmailType normalization.
     # This checks the PostgreSQL unique index itself.
     with pytest.raises(IntegrityError), integration_db.begin_nested():
-
         integration_db.execute(
             text("""
                     INSERT INTO users (
@@ -80,6 +80,7 @@ def test_postgresql_email_uniqueness(
 # -----------------------------------------------------
 # Test 2: Duplicate registration
 # -----------------------------------------------------
+
 
 def test_duplicate_registration(
     integration_client,
@@ -104,6 +105,7 @@ def test_duplicate_registration(
 # Test 3: Deleted user cannot log in
 # -----------------------------------------------------
 
+
 def test_deleted_user_cannot_login(
     integration_client,
     integration_db,
@@ -119,17 +121,13 @@ def test_deleted_user_cannot_login(
 
     user = (
         integration_db.query(User)
-        .filter(
-            User.email == "deleted-login@example.com"
-        )
+        .filter(User.email == "deleted-login@example.com")
         .first()
     )
 
     assert user is not None
 
-    user.deleted_at = datetime.now(
-        UTC
-    )
+    user.deleted_at = datetime.now(UTC)
 
     integration_db.flush()
 
@@ -148,6 +146,7 @@ def test_deleted_user_cannot_login(
 # Test 4: Deleted user cannot access /auth/me
 # -----------------------------------------------------
 
+
 def test_deleted_user_cannot_access_me(
     integration_client,
     integration_db,
@@ -162,39 +161,29 @@ def test_deleted_user_cannot_access_me(
 
     user = (
         integration_db.query(User)
-        .filter(
-            User.email == "deleted-profile@example.com"
-        )
+        .filter(User.email == "deleted-profile@example.com")
         .first()
     )
 
     assert user is not None
 
-    token = create_access_token(
-        user_id=user.id
-    )
+    token = create_access_token(user_id=user.id)
 
     # Confirm access works before deletion.
     active_response = integration_client.get(
         "/auth/me",
-        headers={
-            "Authorization": f"Bearer {token}"
-        },
+        headers={"Authorization": f"Bearer {token}"},
     )
 
     assert active_response.status_code == 200
 
-    user.deleted_at = datetime.now(
-        UTC
-    )
+    user.deleted_at = datetime.now(UTC)
 
     integration_db.flush()
 
     deleted_response = integration_client.get(
         "/auth/me",
-        headers={
-            "Authorization": f"Bearer {token}"
-        },
+        headers={"Authorization": f"Bearer {token}"},
     )
 
     assert deleted_response.status_code == 401

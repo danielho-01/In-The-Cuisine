@@ -103,6 +103,7 @@ return 0
 # Login rate-limiting dependency
 # ============================================================
 
+
 def check_rate_limit(
     request: Request,
     identifier: str | None = None,
@@ -125,46 +126,31 @@ def check_rate_limit(
     # 1. Determine client IP address
     # --------------------------------------------------------
 
-    client_ip = (
-        request.client.host
-        if request.client
-        else "unknown"
-    )
+    client_ip = request.client.host if request.client else "unknown"
 
     # --------------------------------------------------------
     # 2. Build IP rate-limit key
     # --------------------------------------------------------
 
-    keys = [
-        f"rate_limit:login:ip:{client_ip}"
-    ]
+    keys = [f"rate_limit:login:ip:{client_ip}"]
 
     # --------------------------------------------------------
     # 3. Build email rate-limit key
     # --------------------------------------------------------
 
     if identifier:
-
-        normalized_email = (
-            identifier.strip().lower()
-        )
+        normalized_email = identifier.strip().lower()
 
         if normalized_email:
+            email_hash = hashlib.sha256(normalized_email.encode("utf-8")).hexdigest()
 
-            email_hash = hashlib.sha256(
-                normalized_email.encode("utf-8")
-            ).hexdigest()
-
-            keys.append(
-                f"rate_limit:login:email:{email_hash}"
-            )
+            keys.append(f"rate_limit:login:email:{email_hash}")
 
     # --------------------------------------------------------
     # 4. Execute atomic Redis script
     # --------------------------------------------------------
 
     try:
-
         retry_after = redis_client.eval(
             RATE_LIMIT_SCRIPT,
             len(keys),
@@ -174,7 +160,6 @@ def check_rate_limit(
         )
 
     except redis.RedisError:
-
         logger.warning(
             "Redis unavailable. Login rate limiting skipped.",
             exc_info=True,
@@ -188,14 +173,8 @@ def check_rate_limit(
     # --------------------------------------------------------
 
     if int(retry_after) > 0:
-
         raise HTTPException(
             status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-            detail=(
-                "Too many login attempts. "
-                "Please try again later."
-            ),
-            headers={
-                "Retry-After": str(retry_after)
-            },
+            detail=("Too many login attempts. Please try again later."),
+            headers={"Retry-After": str(retry_after)},
         )

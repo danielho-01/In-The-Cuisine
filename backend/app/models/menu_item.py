@@ -40,8 +40,8 @@ class MenuItem(Base):
     )
 
     food_type: Mapped[str] = mapped_column(
-    String(100),
-    nullable=False,
+        String(100),
+        nullable=False,
     )
 
     price: Mapped[float] = mapped_column(
@@ -76,7 +76,7 @@ class MenuItem(Base):
     )
 
     dietary_requirements = relationship(
-    "DietaryRequirement",
-    secondary="menu_item_dietary_requirements",
-    back_populates="menu_items",
-)
+        "DietaryRequirement",
+        secondary="menu_item_dietary_requirements",
+        back_populates="menu_items",
+    )

@@ -25,6 +25,7 @@ TEST_IP = "127.0.0.1"
 # Fixtures
 # -----------------------------------------------------
 
+
 @pytest.fixture
 def mock_request():
     """
@@ -45,6 +46,7 @@ def mock_request():
 # Test 1: Login returns HTTP 429 when limit exceeded
 # -----------------------------------------------------
 
+
 @patch("app.core.rate_limit.redis_client")
 def test_login_returns_429_when_rate_limit_exceeded(
     mock_redis,
@@ -62,8 +64,7 @@ def test_login_returns_429_when_rate_limit_exceeded(
     assert response.status_code == 429
 
     assert response.json()["detail"] == (
-        "Too many login attempts. "
-        "Please try again later."
+        "Too many login attempts. Please try again later."
     )
 
     assert response.headers["Retry-After"] == "240"
@@ -74,6 +75,7 @@ def test_login_returns_429_when_rate_limit_exceeded(
 # -----------------------------------------------------
 # Test 2: Requests within permitted limit
 # -----------------------------------------------------
+
 
 @patch("app.core.rate_limit.redis_client")
 def test_login_within_permitted_limit(
@@ -96,15 +98,14 @@ def test_login_within_permitted_limit(
 # Test 3: Redis connection failure (fail-open)
 # -----------------------------------------------------
 
+
 @patch("app.core.rate_limit.redis_client")
 def test_rate_limit_redis_failure_fails_open(
     mock_redis,
     mock_request,
     caplog,
 ):
-    mock_redis.eval.side_effect = redis.RedisError(
-        "Connection refused"
-    )
+    mock_redis.eval.side_effect = redis.RedisError("Connection refused")
 
     with caplog.at_level(logging.WARNING):
         result = check_rate_limit(
@@ -114,10 +115,7 @@ def test_rate_limit_redis_failure_fails_open(
 
     assert result is None
 
-    assert (
-        "Redis unavailable. Login rate limiting skipped."
-        in caplog.text
-    )
+    assert "Redis unavailable. Login rate limiting skipped." in caplog.text
 
     mock_redis.eval.assert_called_once()
 
@@ -125,6 +123,7 @@ def test_rate_limit_redis_failure_fails_open(
 # -----------------------------------------------------
 # Test 4: Requests permitted after rate-limit reset
 # -----------------------------------------------------
+
 
 @patch("app.core.rate_limit.redis_client")
 def test_rate_limit_allows_request_after_reset(
@@ -150,10 +149,7 @@ def test_rate_limit_allows_request_after_reset(
 
     assert exc_info.value.status_code == 429
 
-    assert (
-        exc_info.value.headers["Retry-After"]
-        == "120"
-    )
+    assert exc_info.value.headers["Retry-After"] == "120"
 
     # Second request: permitted after simulated reset
     result = check_rate_limit(
@@ -170,6 +166,7 @@ def test_rate_limit_allows_request_after_reset(
 # Test 5: IP-based rate limiting
 # -----------------------------------------------------
 
+
 @patch("app.core.rate_limit.redis_client")
 def test_ip_based_rate_limiting(
     mock_redis,
@@ -185,10 +182,7 @@ def test_ip_based_rate_limiting(
 
     assert exc_info.value.status_code == 429
 
-    assert (
-        exc_info.value.headers["Retry-After"]
-        == "180"
-    )
+    assert exc_info.value.headers["Retry-After"] == "180"
 
     mock_redis.eval.assert_called_once()
 
@@ -196,9 +190,7 @@ def test_ip_based_rate_limiting(
 
     redis_keys = args[2:4]
 
-    expected_ip_key = (
-        f"rate_limit:login:ip:{TEST_IP}"
-    )
+    expected_ip_key = f"rate_limit:login:ip:{TEST_IP}"
 
     assert expected_ip_key in redis_keys
 
@@ -206,6 +198,7 @@ def test_ip_based_rate_limiting(
 # -----------------------------------------------------
 # Test 6: Email hash-based rate limiting
 # -----------------------------------------------------
+
 
 @patch("app.core.rate_limit.redis_client")
 def test_email_hash_based_rate_limiting(
@@ -224,37 +217,28 @@ def test_email_hash_based_rate_limiting(
 
     assert exc_info.value.status_code == 429
 
-    assert (
-        exc_info.value.headers["Retry-After"]
-        == "300"
-    )
+    assert exc_info.value.headers["Retry-After"] == "300"
 
     normalized_email = email.strip().lower()
 
-    expected_hash = hashlib.sha256(
-        normalized_email.encode("utf-8")
-    ).hexdigest()
+    expected_hash = hashlib.sha256(normalized_email.encode("utf-8")).hexdigest()
 
     args = mock_redis.eval.call_args.args
 
     redis_keys = args[2:4]
 
-    expected_email_key = (
-        f"rate_limit:login:email:{expected_hash}"
-    )
+    expected_email_key = f"rate_limit:login:email:{expected_hash}"
 
     assert expected_email_key in redis_keys
 
     # Verify raw email is not used in Redis keys
-    assert all(
-        normalized_email not in key
-        for key in redis_keys
-    )
+    assert all(normalized_email not in key for key in redis_keys)
 
 
 # -----------------------------------------------------
 # Test 7: Lua script invocation
 # -----------------------------------------------------
+
 
 @patch("app.core.rate_limit.redis_client")
 def test_rate_limit_uses_atomic_lua_script(

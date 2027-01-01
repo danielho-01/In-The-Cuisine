@@ -33,6 +33,7 @@ MICROSOFT_ISSUER_PATTERN = re.compile(
 # JWKS Cache
 # ---------------------------------------------------------
 
+
 class JWKSKeyCache:
     """
     Fetch and cache trusted OIDC signing keys.
@@ -51,9 +52,7 @@ class JWKSKeyCache:
     ) -> None:
 
         if ttl_seconds <= 0:
-            raise ValueError(
-                "JWKS cache TTL must be positive"
-            )
+            raise ValueError("JWKS cache TTL must be positive")
 
         self.discovery = discovery
         self.ttl_seconds = ttl_seconds
@@ -71,13 +70,10 @@ class JWKSKeyCache:
         """Return cached keys or fetch fresh JWKS."""
 
         async with self._lock:
-
             now = time.monotonic()
 
             cache_valid = (
-                self._keys is not None
-                and now - self._fetched_at
-                < self.ttl_seconds
+                self._keys is not None and now - self._fetched_at < self.ttl_seconds
             )
 
             if cache_valid and not force_refresh:
@@ -88,9 +84,7 @@ class JWKSKeyCache:
             jwks_uri = metadata.get("jwks_uri")
 
             if not isinstance(jwks_uri, str):
-                raise IDTokenValidationError(
-                    "Missing JWKS endpoint"
-                )
+                raise IDTokenValidationError("Missing JWKS endpoint")
 
             parsed = urlparse(jwks_uri)
 
@@ -101,9 +95,7 @@ class JWKSKeyCache:
                 or parsed.password is not None
                 or parsed.fragment
             ):
-                raise IDTokenValidationError(
-                    "Invalid JWKS endpoint"
-                )
+                raise IDTokenValidationError("Invalid JWKS endpoint")
 
             try:
                 async with httpx.AsyncClient(
@@ -111,7 +103,6 @@ class JWKSKeyCache:
                     follow_redirects=False,
                     trust_env=False,
                 ) as client:
-
                     response = await client.get(jwks_uri)
 
                     response.raise_for_status()
@@ -124,25 +115,18 @@ class JWKSKeyCache:
                 ) from exc
 
             if not isinstance(data, dict):
-                raise IDTokenValidationError(
-                    "Invalid JWKS response"
-                )
+                raise IDTokenValidationError("Invalid JWKS response")
 
             keys = data.get("keys")
 
             if not isinstance(keys, list) or not keys:
-                raise IDTokenValidationError(
-                    "JWKS response contains no valid keys"
-                )
+                raise IDTokenValidationError("JWKS response contains no valid keys")
 
             validated_keys: list[dict[str, Any]] = []
 
             for key in keys:
-
                 if not isinstance(key, dict):
-                    raise IDTokenValidationError(
-                        "Malformed JWKS key"
-                    )
+                    raise IDTokenValidationError("Malformed JWKS key")
 
                 if (
                     key.get("kty") != "RSA"
@@ -164,9 +148,7 @@ class JWKSKeyCache:
                 validated_keys.append(key)
 
             if not validated_keys:
-                raise IDTokenValidationError(
-                    "No supported signing keys available"
-                )
+                raise IDTokenValidationError("No supported signing keys available")
 
             self._keys = validated_keys
             self._fetched_at = time.monotonic()
@@ -178,6 +160,7 @@ class JWKSKeyCache:
 # Signing Key Selection
 # ---------------------------------------------------------
 
+
 def _find_signing_key(
     keys: list[dict[str, Any]],
     kid: str,
@@ -188,16 +171,10 @@ def _find_signing_key(
     Reject ambiguous key identifiers.
     """
 
-    matching_keys = [
-        key
-        for key in keys
-        if key.get("kid") == kid
-    ]
+    matching_keys = [key for key in keys if key.get("kid") == kid]
 
     if len(matching_keys) > 1:
-        raise IDTokenValidationError(
-            "Ambiguous ID token signing key"
-        )
+        raise IDTokenValidationError("Ambiguous ID token signing key")
 
     return matching_keys[0] if matching_keys else None
 
@@ -205,6 +182,7 @@ def _find_signing_key(
 # ---------------------------------------------------------
 # Shared Claim Validation
 # ---------------------------------------------------------
+
 
 def _required_string(
     claims: Mapping[str, Any],
@@ -215,9 +193,7 @@ def _required_string(
     value = claims.get(field)
 
     if not isinstance(value, str) or not value.strip():
-        raise IDTokenValidationError(
-            f"Invalid or missing ID token claim: {field}"
-        )
+        raise IDTokenValidationError(f"Invalid or missing ID token claim: {field}")
 
     return value
 
@@ -240,9 +216,7 @@ def _validate_nonce(
             expected_nonce,
         )
     ):
-        raise IDTokenValidationError(
-            "ID token nonce mismatch"
-        )
+        raise IDTokenValidationError("ID token nonce mismatch")
 
 
 def _validate_email_claims(
@@ -252,23 +226,16 @@ def _validate_email_claims(
 
     email = claims.get("email")
 
-    if email is not None and (
-        not isinstance(email, str) 
-        or not email.strip()
-        ):
-            raise IDTokenValidationError(
-                "Invalid email claim"
-            )
+    if email is not None and (not isinstance(email, str) or not email.strip()):
+        raise IDTokenValidationError("Invalid email claim")
 
     email_verified = claims.get("email_verified")
 
     if email_verified is not None and not isinstance(
-        email_verified, 
+        email_verified,
         bool,
     ):
-            raise IDTokenValidationError(
-                "Invalid email_verified claim"
-            )
+        raise IDTokenValidationError("Invalid email_verified claim")
 
     return email, email_verified
 
@@ -282,20 +249,12 @@ def _validate_authorized_party(
     azp = claims.get("azp")
 
     if azp is not None and azp != client_id:
-        raise IDTokenValidationError(
-            "ID token authorized party mismatch"
-        )
+        raise IDTokenValidationError("ID token authorized party mismatch")
 
     audience = claims.get("aud")
 
-    if (
-        isinstance(audience, list) 
-        and len(audience) > 1
-        and azp != client_id
-    ):
-        raise IDTokenValidationError(
-            "Multiple audiences require a valid azp"
-        )
+    if isinstance(audience, list) and len(audience) > 1 and azp != client_id:
+        raise IDTokenValidationError("Multiple audiences require a valid azp")
 
 
 def _validate_temporal_claims(
@@ -304,31 +263,21 @@ def _validate_temporal_claims(
     """Validate JWT timestamp claim types."""
 
     for field in ("exp", "iat"):
-
         value = claims.get(field)
 
-        if (
-            isinstance(value, bool)
-            or not isinstance(value, int)
-        ):
-            raise IDTokenValidationError(
-                f"Invalid ID token timestamp: {field}"
-            )
+        if isinstance(value, bool) or not isinstance(value, int):
+            raise IDTokenValidationError(f"Invalid ID token timestamp: {field}")
 
     nbf = claims.get("nbf")
 
-    if nbf is not None and (
-        isinstance(nbf, bool)
-        or not isinstance(nbf, int)
-    ):
-        raise IDTokenValidationError(
-            "Invalid ID token timestamp: nbf"
-        )
+    if nbf is not None and (isinstance(nbf, bool) or not isinstance(nbf, int)):
+        raise IDTokenValidationError("Invalid ID token timestamp: nbf")
 
 
 # ---------------------------------------------------------
 # Issuer Validation
 # ---------------------------------------------------------
+
 
 def microsoft_expected_issuer(
     tenant_id: str,
@@ -343,14 +292,9 @@ def microsoft_expected_issuer(
         tenant = UUID(tenant_id)
 
     except (ValueError, AttributeError, TypeError) as exc:
-        raise ValueError(
-            "MICROSOFT_TENANT_ID must be a valid UUID"
-        ) from exc
+        raise ValueError("MICROSOFT_TENANT_ID must be a valid UUID") from exc
 
-    return (
-        "https://login.microsoftonline.com/"
-        f"{tenant}/v2.0"
-    )
+    return f"https://login.microsoftonline.com/{tenant}/v2.0"
 
 
 def _validate_expected_issuer(
@@ -366,26 +310,18 @@ def _validate_expected_issuer(
     """
 
     if discovered_issuer != expected_issuer:
-        raise IDTokenValidationError(
-            "OIDC discovery issuer mismatch"
-        )
+        raise IDTokenValidationError("OIDC discovery issuer mismatch")
 
     if "{tenantid}" in discovered_issuer.lower():
         raise IDTokenValidationError(
-            "Microsoft multitenant issuer validation "
-            "is not configured"
+            "Microsoft multitenant issuer validation is not configured"
         )
 
     if "login.microsoftonline.com" in discovered_issuer:
-
-        match = MICROSOFT_ISSUER_PATTERN.fullmatch(
-            discovered_issuer
-        )
+        match = MICROSOFT_ISSUER_PATTERN.fullmatch(discovered_issuer)
 
         if match is None:
-            raise IDTokenValidationError(
-                "Microsoft requires a tenant-specific issuer"
-            )
+            raise IDTokenValidationError("Microsoft requires a tenant-specific issuer")
 
 
 def _validate_microsoft_tenant(
@@ -401,21 +337,15 @@ def _validate_microsoft_tenant(
     Only tenant-specific Microsoft issuers are supported.
     """
 
-    microsoft_host = (
-        "https://login.microsoftonline.com/"
-    )
+    microsoft_host = "https://login.microsoftonline.com/"
 
     if not expected_issuer.startswith(microsoft_host):
         return
 
-    match = MICROSOFT_ISSUER_PATTERN.fullmatch(
-        expected_issuer
-    )
+    match = MICROSOFT_ISSUER_PATTERN.fullmatch(expected_issuer)
 
     if match is None:
-        raise IDTokenValidationError(
-            "Unsupported Microsoft issuer"
-        )
+        raise IDTokenValidationError("Unsupported Microsoft issuer")
 
     expected_tenant = match.group(1)
 
@@ -425,14 +355,13 @@ def _validate_microsoft_tenant(
         not isinstance(token_tenant, str)
         or token_tenant.lower() != expected_tenant.lower()
     ):
-        raise IDTokenValidationError(
-            "Microsoft tenant mismatch"
-        )
+        raise IDTokenValidationError("Microsoft tenant mismatch")
 
 
 # ---------------------------------------------------------
 # ID Token Verification
 # ---------------------------------------------------------
+
 
 async def verify_oidc_id_token(
     *,
@@ -465,30 +394,16 @@ async def verify_oidc_id_token(
     """
 
     if not isinstance(id_token, str) or not id_token:
-        raise IDTokenValidationError(
-            "Missing ID token"
-        )
+        raise IDTokenValidationError("Missing ID token")
 
     if not isinstance(client_id, str) or not client_id:
-        raise IDTokenValidationError(
-            "Missing OIDC client ID"
-        )
+        raise IDTokenValidationError("Missing OIDC client ID")
 
-    if (
-        not isinstance(access_token, str)
-        or not access_token
-    ):
-        raise IDTokenValidationError(
-            "Missing OIDC access token"
-        )
+    if not isinstance(access_token, str) or not access_token:
+        raise IDTokenValidationError("Missing OIDC access token")
 
-    if (
-        not isinstance(expected_issuer, str)
-        or not expected_issuer
-    ):
-        raise IDTokenValidationError(
-            "Missing expected OIDC issuer"
-        )
+    if not isinstance(expected_issuer, str) or not expected_issuer:
+        raise IDTokenValidationError("Missing expected OIDC issuer")
 
     # -----------------------------------------------------
     # 1. Validate discovery issuer
@@ -499,9 +414,7 @@ async def verify_oidc_id_token(
     discovered_issuer = metadata.get("issuer")
 
     if not isinstance(discovered_issuer, str):
-        raise IDTokenValidationError(
-            "Invalid discovery issuer"
-        )
+        raise IDTokenValidationError("Invalid discovery issuer")
 
     _validate_expected_issuer(
         discovered_issuer=discovered_issuer,
@@ -513,26 +426,18 @@ async def verify_oidc_id_token(
     # -----------------------------------------------------
 
     try:
-        header = jwt.get_unverified_header(
-            id_token
-        )
+        header = jwt.get_unverified_header(id_token)
 
     except JWTError as exc:
-        raise IDTokenValidationError(
-            "Malformed ID token header"
-        ) from exc
+        raise IDTokenValidationError("Malformed ID token header") from exc
 
     if header.get("alg") not in ALLOWED_ALGORITHMS:
-        raise IDTokenValidationError(
-            "Unsupported ID token signing algorithm"
-        )
+        raise IDTokenValidationError("Unsupported ID token signing algorithm")
 
     kid = header.get("kid")
 
     if not isinstance(kid, str) or not kid:
-        raise IDTokenValidationError(
-            "Missing ID token signing key identifier"
-        )
+        raise IDTokenValidationError("Missing ID token signing key identifier")
 
     # -----------------------------------------------------
     # 3. Resolve signing key
@@ -546,10 +451,7 @@ async def verify_oidc_id_token(
     )
 
     if matching_key is None:
-
-        keys = await key_cache.get_keys(
-            force_refresh=True
-        )
+        keys = await key_cache.get_keys(force_refresh=True)
 
         matching_key = _find_signing_key(
             keys,
@@ -557,9 +459,7 @@ async def verify_oidc_id_token(
         )
 
     if matching_key is None:
-        raise IDTokenValidationError(
-            "Unknown ID token signing key"
-        )
+        raise IDTokenValidationError("Unknown ID token signing key")
 
     # -----------------------------------------------------
     # 4. Verify JWT
@@ -587,17 +487,13 @@ async def verify_oidc_id_token(
         )
 
     except (JWTError, ValueError, TypeError) as exc:
-        raise IDTokenValidationError(
-            "ID token validation failed"
-        ) from exc
+        raise IDTokenValidationError("ID token validation failed") from exc
 
     # -----------------------------------------------------
     # 5. Validate temporal claim types
     # -----------------------------------------------------
 
-    _validate_temporal_claims(
-        claims
-    )
+    _validate_temporal_claims(claims)
 
     # -----------------------------------------------------
     # 6. Validate authorized party
@@ -630,9 +526,7 @@ async def verify_oidc_id_token(
     # 9. Validate optional email claims
     # -----------------------------------------------------
 
-    email, email_verified = _validate_email_claims(
-        claims
-    )
+    email, email_verified = _validate_email_claims(claims)
 
     # -----------------------------------------------------
     # 10. Validate Microsoft tenant

@@ -9,7 +9,7 @@ Validates:
 - Existing email conflicts
 - Soft-deleted account rejection
 - Explicit account linking
-- Reauthentication requirements
+- 5-minute reauthentication window boundaries
 - Customer role restrictions
 - Database uniqueness constraints
 
@@ -45,6 +45,7 @@ GOOGLE_ISSUER = "https://accounts.google.com"
 # Test Database Configuration
 # ============================================================
 
+
 def _test_database_url() -> str:
     """
     Validate the PostgreSQL test database configuration.
@@ -55,16 +56,11 @@ def _test_database_url() -> str:
     raw_url = os.environ.get("TEST_DATABASE_URL")
 
     if not raw_url:
-        raise RuntimeError(
-            "TEST_DATABASE_URL environment variable is not set."
-        )
+        raise RuntimeError("TEST_DATABASE_URL environment variable is not set.")
 
     url = make_url(raw_url)
 
-    if (
-        url.database != "in_the_cuisine_test"
-        or url.get_backend_name() != "postgresql"
-    ):
+    if url.database != "in_the_cuisine_test" or url.get_backend_name() != "postgresql":
         raise RuntimeError(
             "Invalid test database configuration. "
             "Tests must use the PostgreSQL database "
@@ -72,31 +68,28 @@ def _test_database_url() -> str:
         )
 
     # Convert the connection to the synchronous PostgreSQL driver.
-    url = url.set(
-        drivername="postgresql+psycopg2"
-    )
+    url = url.set(drivername="postgresql+psycopg2")
 
-    return url.render_as_string(
-        hide_password=False
-    )
+    return url.render_as_string(hide_password=False)
 
 
 # ============================================================
 # Database Session Fixture
 # ============================================================
 
+
 @pytest.fixture
 def db_session():
     """
-    Provide an isolated synchronous database session.
+        Provide an isolated synchronous database session.
 
-    Each test:
+        Each test:
     - Opens a database connection.
     - Begins an outer transaction.
     - Uses SAVEPOINT-based session isolation.
     - Rolls back the outer transaction after completion.
 
-    Changes never persist beyond the test.
+        Changes never persist beyond the test.
     """
 
     engine = create_engine(
@@ -106,34 +99,29 @@ def db_session():
     )
 
     try:
-
         with engine.connect() as connection:
-
             transaction = connection.begin()
 
             try:
-
                 with Session(
                     bind=connection,
                     expire_on_commit=False,
                     join_transaction_mode="create_savepoint",
                 ) as session:
-
                     yield session
 
             finally:
-
                 if transaction.is_active:
                     transaction.rollback()
 
     finally:
-
         engine.dispose()
 
 
 # ============================================================
 # Test Helpers
 # ============================================================
+
 
 def _claims(
     subject: str,
@@ -177,6 +165,7 @@ def _user(
 # ============================================================
 # Social Authentication Tests
 # ============================================================
+
 
 def test_authenticate_new_social_customer(db_session):
     """New social identity creates a customer and mapping."""
@@ -228,7 +217,6 @@ def test_authenticate_unverified_email_fails(db_session):
         SocialAccountCreationError,
         match="Verified email is required",
     ):
-
         authenticate_social_identity(
             db_session,
             provider="google",
@@ -248,7 +236,6 @@ def test_authenticate_missing_email_fails(db_session):
         SocialAccountCreationError,
         match="Email is required",
     ):
-
         authenticate_social_identity(
             db_session,
             provider="google",
@@ -267,7 +254,6 @@ def test_authenticate_missing_customer_name_fails(db_session):
         SocialAccountCreationError,
         match="Customer name is required",
     ):
-
         authenticate_social_identity(
             db_session,
             provider="google",
@@ -293,7 +279,6 @@ def test_authenticate_existing_email_conflict(db_session):
         SocialAccountConflictError,
         match="sign in and explicitly link it",
     ):
-
         authenticate_social_identity(
             db_session,
             provider="google",
@@ -316,7 +301,6 @@ def test_authenticate_case_insensitive_email_collision(db_session):
     )
 
     with pytest.raises(SocialAccountConflictError):
-
         authenticate_social_identity(
             db_session,
             provider="google",
@@ -355,7 +339,6 @@ def test_authenticate_soft_deleted_customer_rejects(db_session):
         SocialAccountError,
         match="Linked customer account is unavailable",
     ):
-
         authenticate_social_identity(
             db_session,
             provider="google",
@@ -369,6 +352,7 @@ def test_authenticate_soft_deleted_customer_rejects(db_session):
 # ============================================================
 # Explicit Account Linking Tests
 # ============================================================
+
 
 def test_link_social_identity_success(db_session):
     """Authenticated customers can explicitly link identities."""
@@ -396,6 +380,142 @@ def test_link_social_identity_success(db_session):
     assert identity.provider_user_id == "google_sub_to_link"
 
 
+def test_link_social_identity_within_five_minute_window_succeeds(db_session):
+    """Reauthentication within the 5-minute window allows explicit linking."""
+
+    user = _user(
+        db_session,
+        "Window User",
+        "window@example.com",
+        hashed_password="fake_hash",
+    )
+
+    recent = datetime.now(UTC) - timedelta(minutes=4, seconds=50)
+
+    identity = link_social_identity(
+        db_session,
+        authenticated_user=user,
+        reauthenticated_at=recent,
+        provider="google",
+        claims=_claims(
+            "google_sub_within_window",
+            "window@example.com",
+        ),
+    )
+
+    assert identity.user_id == user.id
+
+
+def test_link_social_identity_past_five_minute_window_fails(db_session):
+    """Reauthentication past the 5-minute window rejects explicit linking."""
+
+    user = _user(
+        db_session,
+        "Expired Window User",
+        "expiredwindow@example.com",
+        hashed_password="fake_hash",
+    )
+
+    expired = datetime.now(UTC) - timedelta(minutes=5, seconds=5)
+
+    with pytest.raises(
+        SocialAccountLinkError,
+        match="Recent reauthentication is required",
+    ):
+        link_social_identity(
+            db_session,
+            authenticated_user=user,
+            reauthenticated_at=expired,
+            provider="google",
+            claims=_claims(
+                "google_sub_past_window",
+                "expiredwindow@example.com",
+            ),
+        )
+
+
+def test_link_social_identity_missing_reauth_fails(db_session):
+    """Missing reauthentication timestamp rejects explicit linking."""
+
+    user = _user(
+        db_session,
+        "Missing Reauth User",
+        "missingreauth@example.com",
+        hashed_password="fake_hash",
+    )
+
+    with pytest.raises(
+        SocialAccountLinkError,
+        match="Recent reauthentication is required",
+    ):
+        link_social_identity(
+            db_session,
+            authenticated_user=user,
+            reauthenticated_at=None,
+            provider="google",
+            claims=_claims(
+                "google_sub_missing_reauth",
+                "missingreauth@example.com",
+            ),
+        )
+
+
+def test_link_social_identity_with_unverified_claim_email_links(db_session):
+    """Explicit linking attaches the provider identity even if email_verified is False."""
+
+    user = _user(
+        db_session,
+        "Unverified Link User",
+        "unverifiedlink@example.com",
+        hashed_password="fake_hash",
+    )
+
+    identity = link_social_identity(
+        db_session,
+        authenticated_user=user,
+        reauthenticated_at=datetime.now(UTC),
+        provider="google",
+        claims=_claims(
+            "google_sub_unverified_link",
+            "unverifiedlink@example.com",
+            verified=False,
+        ),
+    )
+
+    assert identity.user_id == user.id
+    assert identity.provider_user_id == "google_sub_unverified_link"
+
+
+def test_link_social_identity_soft_deleted_user_fails(db_session):
+    """Soft-deleted accounts cannot link social identities."""
+
+    deleted_user = _user(
+        db_session,
+        "Soft Deleted Link User",
+        "softdeletedlink@example.com",
+        hashed_password="fake_hash",
+        deleted_at=datetime.now(UTC),
+    )
+
+    with pytest.raises(
+        (
+            SocialAccountError,
+            SocialAccountLinkError,
+            SocialAccountConflictError,
+        )
+    ):
+        link_social_identity(
+            db_session,
+            authenticated_user=deleted_user,
+            reauthenticated_at=datetime.now(UTC),
+            provider="google",
+            claims=_claims(
+                "google_sub_soft_deleted_link",
+                "softdeletedlink@example.com",
+            ),
+        )
+
+
 def test_link_social_identity_stale_reauth_fails(db_session):
     """Stale reauthentication cannot authorize account linking."""
 
@@ -406,18 +526,16 @@ def test_link_social_identity_stale_reauth_fails(db_session):
         hashed_password="fake_hash",
     )
 
+    stale = datetime.now(UTC) - timedelta(minutes=10)
+
     with pytest.raises(
         SocialAccountLinkError,
         match="Recent reauthentication is required",
     ):
-
         link_social_identity(
             db_session,
             authenticated_user=user,
-            reauthenticated_at=(
-                datetime.now(UTC)
-                - timedelta(minutes=10)
-            ),
+            reauthenticated_at=stale,
             provider="google",
             claims=_claims(
                 "google_sub_stale",
@@ -440,7 +558,6 @@ def test_link_social_identity_invalid_reauth_type_fails(db_session):
         SocialAccountLinkError,
         match="Recent reauthentication is required",
     ):
-
         link_social_identity(
             db_session,
             authenticated_user=user,
@@ -467,7 +584,6 @@ def test_link_social_identity_non_customer_rejects(db_session):
         SocialAccountLinkError,
         match="Only customer accounts may be linked",
     ):
-
         link_social_identity(
             db_session,
             authenticated_user=admin,
@@ -514,7 +630,6 @@ def test_link_identity_already_linked_to_another_customer_fails(db_session):
         SocialAccountConflictError,
         match="Social identity is already linked",
     ):
-
         link_social_identity(
             db_session,
             authenticated_user=user_b,
@@ -527,6 +642,7 @@ def test_link_identity_already_linked_to_another_customer_fails(db_session):
 # ============================================================
 # Database Constraint Tests
 # ============================================================
+
 
 def test_duplicate_social_identity_mapping_is_rejected(db_session):
     """Duplicate social identity mappings violate database uniqueness."""
@@ -554,7 +670,6 @@ def test_duplicate_social_identity_mapping_is_rejected(db_session):
 
     # Isolate the expected constraint violation.
     with pytest.raises(IntegrityError), db_session.begin_nested():
-
         db_session.add(
             SocialIdentity(
                 user_id=user2.id,
@@ -584,6 +699,7 @@ def test_duplicate_social_identity_mapping_is_rejected(db_session):
 # Microsoft Issuer Validation
 # ============================================================
 
+
 def test_microsoft_issuer_mismatch_rejects(db_session):
     """Invalid Microsoft tenant issuer URLs are rejected."""
 
@@ -591,17 +707,13 @@ def test_microsoft_issuer_mismatch_rejects(db_session):
         SocialAccountError,
         match="Invalid Microsoft tenant issuer",
     ):
-
         authenticate_social_identity(
             db_session,
             provider="microsoft",
             claims=_claims(
                 "ms_sub_123",
                 "msuser@example.com",
-                issuer=(
-                    "https://login.microsoftonline.com/"
-                    "invalid-tenant/v2.0"
-                ),
+                issuer=("https://login.microsoftonline.com/invalid-tenant/v2.0"),
             ),
             customer_name="MS User",
         )

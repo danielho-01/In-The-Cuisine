@@ -18,24 +18,18 @@ def db():
 
 
 def test_restaurants_exist(db):
-    count = db.scalar(
-        select(func.count()).select_from(Restaurant)
-    )
+    count = db.scalar(select(func.count()).select_from(Restaurant))
 
     assert count >= 3
 
 
 def test_menu_items_exist(db):
-    count = db.scalar(
-        select(func.count()).select_from(MenuItem)
-    )
+    count = db.scalar(select(func.count()).select_from(MenuItem))
 
     assert count >= 6
 
 
 def test_dietary_requirements_exist(db):
-    count = db.scalar(
-        select(func.count()).select_from(DietaryRequirement)
-    )
+    count = db.scalar(select(func.count()).select_from(DietaryRequirement))
 
     assert count >= 4
