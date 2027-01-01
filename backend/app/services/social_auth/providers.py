@@ -48,6 +48,7 @@ SocialUser = SocialIdentityClaims
 # Shared OIDC Provider
 # ============================================================
 
+
 class OIDCProvider(BaseOIDCProvider):
     """
     Shared implementation for OIDC authentication providers.
@@ -83,9 +84,7 @@ class OIDCProvider(BaseOIDCProvider):
 
         for name, value in required_values.items():
             if not isinstance(value, str) or not value.strip():
-                raise ValueError(
-                    f"OIDC {name} is required"
-                )
+                raise ValueError(f"OIDC {name} is required")
 
         self.client_id = client_id.strip()
         self.client_secret = client_secret
@@ -94,17 +93,10 @@ class OIDCProvider(BaseOIDCProvider):
         self.scopes = scopes.strip()
 
         # Shared OIDC discovery client.
-        self.discovery = OIDCDiscoveryClient(
-            discovery_url
-        )
+        self.discovery = OIDCDiscoveryClient(discovery_url)
 
-        if (
-            self.discovery.expected_issuer
-            != self.expected_issuer
-        ):
-            raise ValueError(
-                "OIDC discovery issuer configuration mismatch"
-            )
+        if self.discovery.expected_issuer != self.expected_issuer:
+            raise ValueError("OIDC discovery issuer configuration mismatch")
 
         # Persistent JWKS cache.
         self.key_cache = JWKSKeyCache(
@@ -130,24 +122,16 @@ class OIDCProvider(BaseOIDCProvider):
         """
 
         if not isinstance(state, str) or not state.strip():
-            raise ValueError(
-                "OIDC state is required"
-            )
+            raise ValueError("OIDC state is required")
 
         if not isinstance(nonce, str) or not nonce.strip():
-            raise ValueError(
-                "OIDC nonce is required"
-            )
+            raise ValueError("OIDC nonce is required")
 
-        code_challenge = pkce_s256_challenge(
-            code_verifier
-        )
+        code_challenge = pkce_s256_challenge(code_verifier)
 
         metadata = await self.discovery.get_metadata()
 
-        authorization_endpoint = metadata[
-            "authorization_endpoint"
-        ]
+        authorization_endpoint = metadata["authorization_endpoint"]
 
         params = {
             "client_id": self.client_id,
@@ -161,10 +145,7 @@ class OIDCProvider(BaseOIDCProvider):
             "response_mode": "query",
         }
 
-        return (
-            f"{authorization_endpoint}?"
-            f"{urlencode(params)}"
-        )
+        return f"{authorization_endpoint}?{urlencode(params)}"
 
     # ========================================================
     # Authorization Code Exchange
@@ -183,26 +164,17 @@ class OIDCProvider(BaseOIDCProvider):
         """
 
         if not isinstance(code, str) or not code.strip():
-            raise TokenEndpointError(
-                "Missing authorization code"
-            )
+            raise TokenEndpointError("Missing authorization code")
 
         # Validate the PKCE verifier.
-        pkce_s256_challenge(
-            code_verifier
-        )
+        pkce_s256_challenge(code_verifier)
 
         metadata = await self.discovery.get_metadata()
 
-        token_endpoint = metadata[
-            "token_endpoint"
-        ]
+        token_endpoint = metadata["token_endpoint"]
 
         try:
-            async with httpx.AsyncClient(
-                timeout=10.0
-            ) as client:
-
+            async with httpx.AsyncClient(timeout=10.0) as client:
                 response = await client.post(
                     token_endpoint,
                     data={
@@ -218,9 +190,7 @@ class OIDCProvider(BaseOIDCProvider):
                 response.raise_for_status()
 
         except httpx.HTTPError as exc:
-            raise TokenEndpointError(
-                "OIDC token exchange failed"
-            ) from exc
+            raise TokenEndpointError("OIDC token exchange failed") from exc
 
         try:
             payload = response.json()
@@ -230,9 +200,7 @@ class OIDCProvider(BaseOIDCProvider):
                 "OIDC token endpoint returned invalid JSON"
             ) from exc
 
-        return validate_token_response(
-            payload
-        )
+        return validate_token_response(payload)
 
     # ========================================================
     # ID Token Verification
@@ -253,14 +221,10 @@ class OIDCProvider(BaseOIDCProvider):
         """
 
         if not isinstance(id_token, str) or not id_token:
-            raise ValueError(
-                "OIDC ID token is required"
-            )
+            raise ValueError("OIDC ID token is required")
 
         if not isinstance(nonce, str) or not nonce:
-            raise ValueError(
-                "OIDC nonce is required"
-            )
+            raise ValueError("OIDC nonce is required")
 
         return await verify_oidc_id_token(
             id_token=id_token,
@@ -271,10 +235,12 @@ class OIDCProvider(BaseOIDCProvider):
             key_cache=self.key_cache,
             expected_issuer=self.expected_issuer,
         )
-    
+
+
 # ============================================================
 # Google OIDC Provider
 # ============================================================
+
 
 class GoogleOIDCProvider(OIDCProvider):
     """Google OpenID Connect provider."""
@@ -308,6 +274,7 @@ class GoogleOIDCProvider(OIDCProvider):
 # Microsoft Entra ID OIDC Provider
 # ============================================================
 
+
 class MicrosoftEntraOIDCProvider(OIDCProvider):
     """Microsoft Entra ID OpenID Connect provider."""
 
@@ -319,21 +286,13 @@ class MicrosoftEntraOIDCProvider(OIDCProvider):
         ).strip()
 
         if not tenant:
-            raise ValueError(
-                "MICROSOFT_TENANT_ID is required"
-            )
+            raise ValueError("MICROSOFT_TENANT_ID is required")
 
-        expected_issuer = microsoft_expected_issuer(
-            tenant
-        )
+        expected_issuer = microsoft_expected_issuer(tenant)
 
-        normalized_tenant = (
-            expected_issuer
-            .removeprefix(
-                "https://login.microsoftonline.com/"
-            )
-            .removesuffix("/v2.0")
-        )
+        normalized_tenant = expected_issuer.removeprefix(
+            "https://login.microsoftonline.com/"
+        ).removesuffix("/v2.0")
 
         discovery_url = (
             "https://login.microsoftonline.com/"
@@ -370,6 +329,7 @@ class MicrosoftEntraOIDCProvider(OIDCProvider):
 # Provider Adapter Factory
 # ============================================================
 
+
 def get_provider_adapter(
     provider_name: str,
 ) -> BaseOIDCProvider:
@@ -387,7 +347,4 @@ def get_provider_adapter(
     if provider_name == "microsoft":
         return MicrosoftEntraOIDCProvider()
 
-    raise ValueError(
-        f"Unsupported social authentication provider: "
-        f"'{provider_name}'"
-    )
+    raise ValueError(f"Unsupported social authentication provider: '{provider_name}'")

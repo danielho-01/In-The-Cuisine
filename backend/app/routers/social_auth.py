@@ -82,14 +82,9 @@ SUPPORTED_PROVIDERS = {
     "microsoft",
 }
 
-STATE_PATTERN = re.compile(
-    r"^[A-Za-z0-9_-]{32,128}$"
-)
+STATE_PATTERN = re.compile(r"^[A-Za-z0-9_-]{32,128}$")
 
-OAUTH_COOKIE_SECURE = (
-    os.getenv("OAUTH_COOKIE_SECURE", "true").lower()
-    == "true"
-)
+OAUTH_COOKIE_SECURE = os.getenv("OAUTH_COOKIE_SECURE", "true").lower() == "true"
 
 OAUTH_COOKIE_SAMESITE = "lax"
 
@@ -185,6 +180,7 @@ def _get_session_reauth_timestamp(
 # Redirect Helpers
 # ============================================================
 
+
 def frontend_redirect(
     path: str,
     *,
@@ -277,6 +273,7 @@ def login_failure(
 # Database Transaction Helpers
 # ============================================================
 
+
 def resolve_social_user_transaction(
     db: Session,
     *,
@@ -351,9 +348,7 @@ def link_social_user_transaction(
     try:
         user = db.get(User, link_user_id)
         if user is None:
-            raise SocialAccountLinkError(
-                "Authenticated customer account not found."
-            )
+            raise SocialAccountLinkError("Authenticated customer account not found.")
 
         link_social_identity(
             db,
@@ -376,6 +371,7 @@ def link_social_user_transaction(
 # ============================================================
 # 1. Initiate OIDC Login
 # ============================================================
+
 
 @router.get(
     "/login/{provider}",
@@ -408,9 +404,7 @@ async def initiate_social_login(
         )
 
     except Exception:
-        logger.exception(
-            "Failed to generate OIDC authorization endpoint data."
-        )
+        logger.exception("Failed to generate OIDC authorization endpoint data.")
 
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
@@ -441,6 +435,7 @@ async def initiate_social_login(
 # ============================================================
 # 1b. Initiate Explicit Social Account Link
 # ============================================================
+
 
 @router.get(
     "/link/{provider}",
@@ -488,9 +483,7 @@ async def initiate_social_link(
         )
 
     except Exception:
-        logger.exception(
-            "Failed to generate OIDC account-linking authorization data."
-        )
+        logger.exception("Failed to generate OIDC account-linking authorization data.")
 
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
@@ -521,6 +514,7 @@ async def initiate_social_link(
 # ============================================================
 # 2. OIDC Callback
 # ============================================================
+
 
 @router.get(
     "/callback/{provider}",
@@ -563,11 +557,7 @@ async def social_login_callback(
     # --------------------------------------------------------
 
     if error:
-        mapped_error = (
-            "access_denied"
-            if error == "access_denied"
-            else "provider_error"
-        )
+        mapped_error = "access_denied" if error == "access_denied" else "provider_error"
 
         logger.info(
             "Social authentication provider returned: %s",
@@ -599,14 +589,10 @@ async def social_login_callback(
     # 4. Retrieve Browser-Binding Secret
     # --------------------------------------------------------
 
-    browser_secret = request.cookies.get(
-        f"oauth_browser_{returned_state}"
-    )
+    browser_secret = request.cookies.get(f"oauth_browser_{returned_state}")
 
     if not browser_secret:
-        logger.warning(
-            "Missing browser-binding cookie during social callback."
-        )
+        logger.warning("Missing browser-binding cookie during social callback.")
 
         return login_failure(
             "expired_session",
@@ -620,14 +606,16 @@ async def social_login_callback(
     # --------------------------------------------------------
 
     try:
-        social_user, _expected_nonce, flow_context = (
-            await oauth_service.handle_provider_callback(
-                provider_name=provider,
-                code=code,
-                state=returned_state,
-                redirect_uri=redirect_uri,
-                browser_secret=browser_secret,
-            )
+        (
+            social_user,
+            _expected_nonce,
+            flow_context,
+        ) = await oauth_service.handle_provider_callback(
+            provider_name=provider,
+            code=code,
+            state=returned_state,
+            redirect_uri=redirect_uri,
+            browser_secret=browser_secret,
         )
 
     except OAuthFlowError as exc:
@@ -642,9 +630,7 @@ async def social_login_callback(
         )
 
     except Exception:
-        logger.exception(
-            "Unexpected error during social callback handling."
-        )
+        logger.exception("Unexpected error during social callback handling.")
 
         return login_failure(
             "server_error",
@@ -673,9 +659,7 @@ async def social_login_callback(
 
         session_user_id = getattr(request.state, "user_id", None)
         if session_user_id is not None and session_user_id != link_user_id:
-            logger.warning(
-                "Session user mismatch during explicit social account link."
-            )
+            logger.warning("Session user mismatch during explicit social account link.")
             return login_failure(
                 "authentication_failed",
                 returned_state,
@@ -703,9 +687,7 @@ async def social_login_callback(
             return response
 
         except SocialAccountConflictError:
-            logger.warning(
-                "Social account link conflict detected."
-            )
+            logger.warning("Social account link conflict detected.")
             response = frontend_redirect(
                 "/dashboard",
                 error="account_conflict",
@@ -714,9 +696,7 @@ async def social_login_callback(
             return response
 
         except SocialAccountError:
-            logger.warning(
-                "Social account validation failed during linking."
-            )
+            logger.warning("Social account validation failed during linking.")
             response = frontend_redirect(
                 "/dashboard",
                 error="account_validation_failed",
@@ -725,9 +705,7 @@ async def social_login_callback(
             return response
 
         except IntegrityError:
-            logger.warning(
-                "Database integrity conflict during social account linking."
-            )
+            logger.warning("Database integrity conflict during social account linking.")
             response = frontend_redirect(
                 "/dashboard",
                 error="database_conflict",
@@ -736,9 +714,7 @@ async def social_login_callback(
             return response
 
         except SQLAlchemyError:
-            logger.exception(
-                "Database error during social account linking."
-            )
+            logger.exception("Database error during social account linking.")
             response = frontend_redirect(
                 "/dashboard",
                 error="database_error",
@@ -747,9 +723,7 @@ async def social_login_callback(
             return response
 
         except Exception:
-            logger.exception(
-                "Unexpected error during social account linking."
-            )
+            logger.exception("Unexpected error during social account linking.")
             response = frontend_redirect(
                 "/dashboard",
                 error="server_error",
@@ -781,9 +755,7 @@ async def social_login_callback(
         )
 
     except SocialAccountConflictError:
-        logger.warning(
-            "Social account conflict during authentication."
-        )
+        logger.warning("Social account conflict during authentication.")
 
         return login_failure(
             "account_conflict",
@@ -791,9 +763,7 @@ async def social_login_callback(
         )
 
     except SocialAccountError:
-        logger.warning(
-            "Social account validation failed."
-        )
+        logger.warning("Social account validation failed.")
 
         return login_failure(
             "account_validation_failed",
@@ -801,9 +771,7 @@ async def social_login_callback(
         )
 
     except IntegrityError:
-        logger.warning(
-            "Database integrity conflict during social authentication."
-        )
+        logger.warning("Database integrity conflict during social authentication.")
 
         return login_failure(
             "database_conflict",
@@ -811,9 +779,7 @@ async def social_login_callback(
         )
 
     except SQLAlchemyError:
-        logger.exception(
-            "Database error during social authentication."
-        )
+        logger.exception("Database error during social authentication.")
 
         return login_failure(
             "database_error",
@@ -821,9 +787,7 @@ async def social_login_callback(
         )
 
     except Exception:
-        logger.exception(
-            "Unexpected error during social account linking."
-        )
+        logger.exception("Unexpected error during social account linking.")
 
         return login_failure(
             "server_error",
@@ -842,9 +806,7 @@ async def social_login_callback(
             user_id=user_id,
         )
 
-        response = frontend_redirect(
-            "/dashboard"
-        )
+        response = frontend_redirect("/dashboard")
 
         auth_session_service.attach_session_cookies(
             response,
@@ -862,14 +824,10 @@ async def social_login_callback(
         SessionCreationError,
         SessionStorageError,
     ):
-        logger.exception(
-            "Session creation or storage failed."
-        )
+        logger.exception("Session creation or storage failed.")
 
     except Exception:
-        logger.exception(
-            "Unexpected social authentication session failure."
-        )
+        logger.exception("Unexpected social authentication session failure.")
 
     # --------------------------------------------------------
     # 8. Revoke Partially Created Session
@@ -884,9 +842,7 @@ async def social_login_callback(
             )
 
         except Exception:
-            logger.exception(
-                "Failed to revoke session after authentication failure."
-            )
+            logger.exception("Failed to revoke session after authentication failure.")
 
     return login_failure(
         "session_creation_failed",

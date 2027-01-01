@@ -13,9 +13,7 @@ from app.services.social_auth.discovery import (
 
 
 def test_google_discovery_url_resolves_to_trusted_configuration():
-    issuer, allowed_hosts = _resolve_provider_configuration(
-        GOOGLE_DISCOVERY_URL
-    )
+    issuer, allowed_hosts = _resolve_provider_configuration(GOOGLE_DISCOVERY_URL)
 
     assert issuer == GOOGLE_ISSUER
     assert allowed_hosts == GOOGLE_ENDPOINT_HOSTS
@@ -30,9 +28,7 @@ def test_valid_microsoft_discovery_url_resolves_tenant_issuer():
 
     issuer, allowed_hosts = _resolve_provider_configuration(discovery_url)
 
-    assert issuer == (
-        f"https://login.microsoftonline.com/{tenant_id}/v2.0"
-    )
+    assert issuer == (f"https://login.microsoftonline.com/{tenant_id}/v2.0")
     assert allowed_hosts == MICROSOFT_ENDPOINT_HOSTS
 
 
@@ -40,17 +36,25 @@ def test_valid_microsoft_discovery_url_resolves_tenant_issuer():
     "discovery_url",
     [
         "",
-        "http://login.microsoftonline.com/"
-        "12345678-1234-5678-9abc-123456789abc"
-        "/v2.0/.well-known/openid-configuration",
-        "https://example.com/"
-        "12345678-1234-5678-9abc-123456789abc"
-        "/v2.0/.well-known/openid-configuration",
-        "https://login.microsoftonline.com/not-a-tenant"
-        "/v2.0/.well-known/openid-configuration",
-        "https://login.microsoftonline.com/"
-        "12345678-1234-5678-9abc-123456789abc"
-        "/v2.0/.well-known/openid-configuration?x=1",
+        (
+            "http://login.microsoftonline.com/"
+            "12345678-1234-5678-9abc-123456789abc"
+            "/v2.0/.well-known/openid-configuration"
+        ),
+        (
+            "https://example.com/"
+            "12345678-1234-5678-9abc-123456789abc"
+            "/v2.0/.well-known/openid-configuration"
+        ),
+        (
+            "https://login.microsoftonline.com/not-a-tenant"
+            "/v2.0/.well-known/openid-configuration"
+        ),
+        (
+            "https://login.microsoftonline.com/"
+            "12345678-1234-5678-9abc-123456789abc"
+            "/v2.0/.well-known/openid-configuration?x=1"
+        ),
     ],
 )
 def test_untrusted_or_malformed_discovery_urls_are_rejected(discovery_url):
@@ -67,10 +71,13 @@ def test_untrusted_or_malformed_discovery_urls_are_rejected(discovery_url):
     ],
 )
 def test_valid_google_endpoint_urls_are_accepted(url):
-    assert _validate_https_url(
-        url,
-        allowed_hosts=GOOGLE_ENDPOINT_HOSTS,
-    ) == url
+    assert (
+        _validate_https_url(
+            url,
+            allowed_hosts=GOOGLE_ENDPOINT_HOSTS,
+        )
+        == url
+    )
 
 
 @pytest.mark.parametrize(
@@ -98,7 +105,10 @@ def test_invalid_endpoint_urls_are_rejected(url):
 def test_endpoint_url_with_explicit_https_port_is_accepted():
     url = "https://accounts.google.com:443/path"
 
-    assert _validate_https_url(
-        url,
-        allowed_hosts=GOOGLE_ENDPOINT_HOSTS,
-    ) == url
+    assert (
+        _validate_https_url(
+            url,
+            allowed_hosts=GOOGLE_ENDPOINT_HOSTS,
+        )
+        == url
+    )

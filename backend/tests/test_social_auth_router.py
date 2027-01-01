@@ -16,7 +16,7 @@ The tests validate:
 - Authentication failure cleanup
 """
 
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
@@ -46,6 +46,7 @@ PROVIDER_AUTH_URL = "https://provider.example/authorize"
 # ============================================================
 # Test Environment
 # ============================================================
+
 
 @pytest.fixture
 def environment(monkeypatch):
@@ -114,26 +115,18 @@ def environment(monkeypatch):
     )
 
     session_service = SimpleNamespace(
-        issue_user_session=Mock(
-            return_value=session
-        ),
+        issue_user_session=Mock(return_value=session),
         attach_session_cookies=Mock(),
-        revoke_refresh_token=Mock(
-            return_value=True
-        ),
+        revoke_refresh_token=Mock(return_value=True),
     )
 
     # --------------------------------------------------------
     # Mock synchronous social identity resolution & linking
     # --------------------------------------------------------
 
-    link = Mock(
-        return_value=SimpleNamespace(id=17)
-    )
+    link = Mock(return_value=SimpleNamespace(id=17))
 
-    link_identity = Mock(
-        return_value=SimpleNamespace(id=17)
-    )
+    link_identity = Mock(return_value=SimpleNamespace(id=17))
 
     # --------------------------------------------------------
     # Override FastAPI dependencies
@@ -144,9 +137,7 @@ def environment(monkeypatch):
 
     app.dependency_overrides[get_db] = override_db
 
-    app.dependency_overrides[
-        module.get_oauth_flow_service
-    ] = lambda: flow
+    app.dependency_overrides[module.get_oauth_flow_service] = lambda: flow
 
     monkeypatch.setattr(
         module,
@@ -192,6 +183,7 @@ def environment(monkeypatch):
 # HTTP Request Helper
 # ============================================================
 
+
 async def request(
     app,
     path,
@@ -206,13 +198,13 @@ async def request(
         follow_redirects=False,
         cookies=cookies,
     ) as client:
-
         return await client.get(path)
 
 
 # ============================================================
 # Login Initiation Tests
 # ============================================================
+
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
@@ -234,16 +226,11 @@ async def test_login_sets_browser_cookie_and_redirects(
 
     assert response.status_code == 302
 
-    assert (
-        response.headers["location"]
-        == PROVIDER_AUTH_URL
-    )
+    assert response.headers["location"] == PROVIDER_AUTH_URL
 
     assert COOKIE_NAME in response.cookies
 
-    cookie_header = response.headers[
-        "set-cookie"
-    ].lower()
+    cookie_header = response.headers["set-cookie"].lower()
 
     assert "httponly" in cookie_header
     assert "samesite=lax" in cookie_header
@@ -252,8 +239,7 @@ async def test_login_sets_browser_cookie_and_redirects(
     flow.get_authorization_endpoint_data.assert_awaited_once()
 
     assert (
-        flow.get_authorization_endpoint_data
-        .await_args.kwargs["provider_name"]
+        flow.get_authorization_endpoint_data.await_args.kwargs["provider_name"]
         == provider
     )
 
@@ -280,8 +266,8 @@ async def test_initiation_failure_returns_503(environment):
 
     app, _, flow, _, _, _ = environment
 
-    flow.get_authorization_endpoint_data.side_effect = (
-        RuntimeError("provider unavailable")
+    flow.get_authorization_endpoint_data.side_effect = RuntimeError(
+        "provider unavailable"
     )
 
     response = await request(
@@ -295,6 +281,7 @@ async def test_initiation_failure_returns_503(environment):
 # ============================================================
 # Invalid Callback Tests
 # ============================================================
+
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
@@ -322,9 +309,7 @@ async def test_invalid_callbacks_never_link_or_issue_session(
 
     assert response.status_code == 303
 
-    assert response.headers["location"].startswith(
-        f"{FRONTEND_URL}/login?error="
-    )
+    assert response.headers["location"].startswith(f"{FRONTEND_URL}/login?error=")
 
     flow.handle_provider_callback.assert_not_awaited()
 
@@ -341,6 +326,7 @@ async def test_invalid_callbacks_never_link_or_issue_session(
 # Successful Callback Tests
 # ============================================================
 
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     "provider",
@@ -356,10 +342,7 @@ async def test_successful_callback_creates_session(
 
     response = await request(
         app,
-        (
-            f"/auth/social/callback/{provider}"
-            f"?code=abc&state={STATE}"
-        ),
+        (f"/auth/social/callback/{provider}?code=abc&state={STATE}"),
         cookies={
             COOKIE_NAME: SECRET,
         },
@@ -367,17 +350,11 @@ async def test_successful_callback_creates_session(
 
     assert response.status_code == 303
 
-    assert (
-        response.headers["location"]
-        == f"{FRONTEND_URL}/dashboard"
-    )
+    assert response.headers["location"] == f"{FRONTEND_URL}/dashboard"
 
     flow.handle_provider_callback.assert_awaited_once()
 
-    callback_kwargs = (
-        flow.handle_provider_callback
-        .await_args.kwargs
-    )
+    callback_kwargs = flow.handle_provider_callback.await_args.kwargs
 
     assert callback_kwargs["provider_name"] == provider
 
@@ -391,18 +368,13 @@ async def test_successful_callback_creates_session(
     assert link_kwargs["provider"] == provider
 
     # Ensure only normalized claims are passed.
-    assert (
-        link_kwargs["claims"]
-        is flow.handle_provider_callback.return_value[0]
-    )
+    assert link_kwargs["claims"] is flow.handle_provider_callback.return_value[0]
 
     db.flush.assert_called_once()
 
     db.commit.assert_called_once()
 
-    session_service.issue_user_session.assert_called_once_with(
-        user_id=17
-    )
+    session_service.issue_user_session.assert_called_once_with(user_id=17)
 
     session_service.attach_session_cookies.assert_called_once()
 
@@ -415,6 +387,7 @@ async def test_successful_callback_creates_session(
 # ============================================================
 # Explicit Account Linking Tests
 # ============================================================
+
 
 @pytest.mark.asyncio
 async def test_link_initiation_requires_authentication(environment):
@@ -441,13 +414,10 @@ async def test_link_initiation_requires_recent_reauth(
 
     app, _, flow, _, _, _ = environment
 
-    stale_reauth = (
-        datetime.now(timezone.utc)
-        - timedelta(minutes=10)
-    )
+    stale_reauth = datetime.now(UTC) - timedelta(minutes=10)
 
-    app.dependency_overrides[module.get_current_user] = (
-        lambda: SimpleNamespace(id=17, deleted_at=None)
+    app.dependency_overrides[module.get_current_user] = lambda: SimpleNamespace(
+        id=17, deleted_at=None
     )
     monkeypatch.setattr(
         module,
@@ -474,13 +444,10 @@ async def test_link_initiation_sets_cookie_and_link_context(
 
     app, _, flow, _, _, _ = environment
 
-    recent_reauth = (
-        datetime.now(timezone.utc)
-        - timedelta(minutes=1)
-    )
+    recent_reauth = datetime.now(UTC) - timedelta(minutes=1)
 
-    app.dependency_overrides[module.get_current_user] = (
-        lambda: SimpleNamespace(id=17, deleted_at=None)
+    app.dependency_overrides[module.get_current_user] = lambda: SimpleNamespace(
+        id=17, deleted_at=None
     )
     monkeypatch.setattr(
         module,
@@ -512,10 +479,7 @@ async def test_link_callback_commits_and_redirects_to_dashboard(
 
     app, db, flow, session_service, link, link_identity = environment
 
-    reauth_ts = (
-        datetime.now(timezone.utc)
-        - timedelta(minutes=2)
-    )
+    reauth_ts = datetime.now(UTC) - timedelta(minutes=2)
     social_claims = Mock(name="linked_social_user")
 
     flow.handle_provider_callback.return_value = (
@@ -535,18 +499,12 @@ async def test_link_callback_commits_and_redirects_to_dashboard(
     )
 
     assert response.status_code == 303
-    assert (
-        response.headers["location"]
-        == f"{FRONTEND_URL}/dashboard?linked=google"
-    )
+    assert response.headers["location"] == f"{FRONTEND_URL}/dashboard?linked=google"
 
     link_identity.assert_called_once()
     assert link_identity.call_args.kwargs["provider"] == "google"
     assert link_identity.call_args.kwargs["claims"] is social_claims
-    assert (
-        link_identity.call_args.kwargs["reauthenticated_at"]
-        == reauth_ts
-    )
+    assert link_identity.call_args.kwargs["reauthenticated_at"] == reauth_ts
 
     link.assert_not_called()
     session_service.issue_user_session.assert_not_called()
@@ -569,7 +527,7 @@ async def test_link_callback_reauth_failure_rolls_back(
         {
             "mode": "link",
             "link_user_id": 17,
-            "reauthenticated_at": datetime.now(timezone.utc),
+            "reauthenticated_at": datetime.now(UTC),
         },
     )
     link_identity.side_effect = SocialAccountLinkError("reauth expired")
@@ -591,15 +549,14 @@ async def test_link_callback_reauth_failure_rolls_back(
 # OAuth Failure Tests
 # ============================================================
 
+
 @pytest.mark.asyncio
 async def test_oauth_failure_never_links(environment):
     """Failed OAuth verification cannot create a user session."""
 
     app, db, flow, session_service, link, _ = environment
 
-    flow.handle_provider_callback.side_effect = OAuthFlowError(
-        "invalid state"
-    )
+    flow.handle_provider_callback.side_effect = OAuthFlowError("invalid state")
 
     response = await request(
         app,
@@ -611,9 +568,7 @@ async def test_oauth_failure_never_links(environment):
 
     assert response.status_code == 303
 
-    assert "authentication_failed" in response.headers[
-        "location"
-    ]
+    assert "authentication_failed" in response.headers["location"]
 
     link.assert_not_called()
 
@@ -626,15 +581,14 @@ async def test_oauth_failure_never_links(environment):
 # Database Transaction Tests
 # ============================================================
 
+
 @pytest.mark.asyncio
 async def test_linking_conflict_rolls_back(environment):
     """Account conflicts trigger a database rollback."""
 
     app, db, _, session_service, link, _ = environment
 
-    link.side_effect = SocialAccountConflictError(
-        "link conflict"
-    )
+    link.side_effect = SocialAccountConflictError("link conflict")
 
     response = await request(
         app,
@@ -646,9 +600,7 @@ async def test_linking_conflict_rolls_back(environment):
 
     assert response.status_code == 303
 
-    assert "account_conflict" in response.headers[
-        "location"
-    ]
+    assert "account_conflict" in response.headers["location"]
 
     db.rollback.assert_called_once()
 
@@ -679,9 +631,7 @@ async def test_database_failure_rolls_back(environment):
 
     assert response.status_code == 303
 
-    assert "database_conflict" in response.headers[
-        "location"
-    ]
+    assert "database_conflict" in response.headers["location"]
 
     db.rollback.assert_called_once()
 
@@ -692,6 +642,7 @@ async def test_database_failure_rolls_back(environment):
 # Session Failure Tests
 # ============================================================
 
+
 @pytest.mark.asyncio
 async def test_session_failure_redirects_without_cookies(
     environment,
@@ -700,9 +651,7 @@ async def test_session_failure_redirects_without_cookies(
 
     app, db, _, session_service, _, _ = environment
 
-    session_service.issue_user_session.side_effect = (
-        SessionCreationError("failed")
-    )
+    session_service.issue_user_session.side_effect = SessionCreationError("failed")
 
     response = await request(
         app,
@@ -714,9 +663,7 @@ async def test_session_failure_redirects_without_cookies(
 
     assert response.status_code == 303
 
-    assert "session_creation_failed" in response.headers[
-        "location"
-    ]
+    assert "session_creation_failed" in response.headers["location"]
 
     db.commit.assert_called_once()
 
@@ -731,9 +678,7 @@ async def test_cookie_attachment_failure_does_not_redirect_to_dashboard(
 
     app, _, _, session_service, _, _ = environment
 
-    session_service.attach_session_cookies.side_effect = (
-        RuntimeError("cookie failure")
-    )
+    session_service.attach_session_cookies.side_effect = RuntimeError("cookie failure")
 
     response = await request(
         app,
@@ -745,9 +690,7 @@ async def test_cookie_attachment_failure_does_not_redirect_to_dashboard(
 
     assert response.status_code == 303
 
-    assert "/login?error=" in response.headers[
-        "location"
-    ]
+    assert "/login?error=" in response.headers["location"]
 
     # A created refresh session must be revoked.
     session_service.revoke_refresh_token.assert_called_once()

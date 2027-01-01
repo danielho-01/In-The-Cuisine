@@ -32,6 +32,7 @@ from app.main import app
 # Fixtures
 # -----------------------------------------------------
 
+
 @pytest.fixture
 def mock_db():
     """
@@ -76,9 +77,7 @@ def test_user():
         name="Test Customer",
         phone_number="+442083661177",
         email="customer@example.com",
-        hashed_password=hash_password(
-            "CorrectPassword123!"
-        ),
+        hashed_password=hash_password("CorrectPassword123!"),
         role=0,
         created_at=datetime.now(UTC),
         deleted_at=None,
@@ -95,28 +94,26 @@ def mock_user_query(mock_db, user):
 
 
 def bearer_header(token):
-    return {
-        "Authorization": f"Bearer {token}"
-    }
+    return {"Authorization": f"Bearer {token}"}
 
 
 # -----------------------------------------------------
 # Test 1: Missing access token
 # -----------------------------------------------------
 
+
 def test_me_without_token_returns_401(client):
 
     response = client.get("/auth/me")
 
     assert response.status_code == 401
-    assert response.json()["detail"] == (
-        "Invalid or expired authentication token"
-    )
+    assert response.json()["detail"] == ("Invalid or expired authentication token")
 
 
 # -----------------------------------------------------
 # Test 2: Invalid access token
 # -----------------------------------------------------
+
 
 def test_me_with_invalid_token_returns_401(client):
 
@@ -132,12 +129,10 @@ def test_me_with_invalid_token_returns_401(client):
 # Test 3: Expired access token
 # -----------------------------------------------------
 
+
 def test_me_with_expired_token_returns_401(client):
 
-    expired_at = (
-        datetime.now(UTC)
-        - timedelta(minutes=5)
-    )
+    expired_at = datetime.now(UTC) - timedelta(minutes=5)
 
     expired_token = jwt.encode(
         {
@@ -160,6 +155,7 @@ def test_me_with_expired_token_returns_401(client):
 # Test 4: User no longer available
 # -----------------------------------------------------
 
+
 def test_me_with_nonexistent_user_returns_401(
     client,
     mock_db,
@@ -181,6 +177,7 @@ def test_me_with_nonexistent_user_returns_401(
 # Test 5: Incorrect password
 # -----------------------------------------------------
 
+
 def test_login_with_incorrect_password_returns_401(
     client,
     mock_db,
@@ -199,14 +196,13 @@ def test_login_with_incorrect_password_returns_401(
 
     assert response.status_code == 401
 
-    assert response.json()["detail"] == (
-        "Invalid credentials"
-    )
+    assert response.json()["detail"] == ("Invalid credentials")
 
 
 # -----------------------------------------------------
 # Test 6: Nonexistent email
 # -----------------------------------------------------
+
 
 def test_login_with_unknown_email_returns_401(
     client,
@@ -230,6 +226,7 @@ def test_login_with_unknown_email_returns_401(
 # -----------------------------------------------------
 # Test 7: SSO-only account
 # -----------------------------------------------------
+
 
 def test_sso_user_cannot_login_with_password(
     client,
@@ -257,16 +254,14 @@ def test_sso_user_cannot_login_with_password(
 # Test 8: Duplicate registration
 # -----------------------------------------------------
 
+
 def test_duplicate_registration_returns_409(
     client,
     mock_db,
     test_user,
 ):
 
-    mock_user_query(
-        mock_db, 
-        test_user
-    )
+    mock_user_query(mock_db, test_user)
 
     response = client.post(
         "/auth/register",
@@ -281,14 +276,13 @@ def test_duplicate_registration_returns_409(
 
     assert response.status_code == 409
 
-    assert response.json()["detail"] == (
-        "Email already registered"
-    )
+    assert response.json()["detail"] == ("Email already registered")
 
 
 # -----------------------------------------------------
 # Test 9: Valid authenticated request
 # -----------------------------------------------------
+
 
 def test_me_with_valid_token_returns_200(
     client,
@@ -298,9 +292,7 @@ def test_me_with_valid_token_returns_200(
 
     mock_user_query(mock_db, test_user)
 
-    token = create_access_token(
-        user_id=test_user.id
-    )
+    token = create_access_token(user_id=test_user.id)
 
     response = client.get(
         "/auth/me",

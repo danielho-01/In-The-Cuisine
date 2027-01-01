@@ -21,7 +21,7 @@ class DietaryRequirement(Base):
     )
 
     menu_items = relationship(
-    "MenuItem",
-    secondary="menu_item_dietary_requirements",
-    back_populates="dietary_requirements",
+        "MenuItem",
+        secondary="menu_item_dietary_requirements",
+        back_populates="dietary_requirements",
     )

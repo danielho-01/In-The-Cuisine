@@ -39,10 +39,7 @@ def create_dietary_requirement(
 
     existing = (
         db.query(DietaryRequirement)
-        .filter(
-            func.lower(DietaryRequirement.name)
-            == name.lower()
-        )
+        .filter(func.lower(DietaryRequirement.name) == name.lower())
         .first()
     )
 
@@ -70,9 +67,7 @@ def create_dietary_requirement(
 def get_dietary_requirements(
     db: Annotated[Session, Depends(get_db)],
 ):
-    return db.query(
-        DietaryRequirement
-    ).all()
+    return db.query(DietaryRequirement).all()
 
 
 @router.get(
@@ -85,10 +80,7 @@ def get_dietary_requirement(
 ):
     dietary_requirement = (
         db.query(DietaryRequirement)
-        .filter(
-            DietaryRequirement.id
-            == dietary_requirement_id
-        )
+        .filter(DietaryRequirement.id == dietary_requirement_id)
         .first()
     )
 
@@ -112,10 +104,7 @@ def update_dietary_requirement(
 ):
     dietary_requirement = (
         db.query(DietaryRequirement)
-        .filter(
-            DietaryRequirement.id
-            == dietary_requirement_id
-        )
+        .filter(DietaryRequirement.id == dietary_requirement_id)
         .first()
     )
 
@@ -131,10 +120,8 @@ def update_dietary_requirement(
         existing = (
             db.query(DietaryRequirement)
             .filter(
-                func.lower(DietaryRequirement.name)
-                == name.lower(),
-                DietaryRequirement.id
-                != dietary_requirement_id,
+                func.lower(DietaryRequirement.name) == name.lower(),
+                DietaryRequirement.id != dietary_requirement_id,
             )
             .first()
         )
@@ -163,10 +150,7 @@ def delete_dietary_requirement(
 ):
     dietary_requirement = (
         db.query(DietaryRequirement)
-        .filter(
-            DietaryRequirement.id
-            == dietary_requirement_id
-        )
+        .filter(DietaryRequirement.id == dietary_requirement_id)
         .first()
     )
 

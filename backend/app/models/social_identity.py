@@ -1,4 +1,3 @@
-
 from sqlalchemy import (
     CheckConstraint,
     Column,
@@ -33,7 +32,6 @@ class SocialIdentity(Base):
         server_default=func.now(),
         nullable=False,
     )
-
 
     __table_args__ = (
         UniqueConstraint(

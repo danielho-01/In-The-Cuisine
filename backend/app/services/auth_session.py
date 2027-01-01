@@ -56,9 +56,7 @@ logger = logging.getLogger(__name__)
 
 ACCESS_TOKEN_MAX_AGE = ACCESS_TOKEN_EXPIRE_MINUTES * 60
 
-REFRESH_TOKEN_MAX_AGE = (
-    REFRESH_TOKEN_EXPIRE_DAYS * 24 * 60 * 60
-)
+REFRESH_TOKEN_MAX_AGE = REFRESH_TOKEN_EXPIRE_DAYS * 24 * 60 * 60
 
 SameSite = Literal["lax", "strict", "none"]
 
@@ -66,6 +64,7 @@ SameSite = Literal["lax", "strict", "none"]
 # ============================================================
 # Exceptions
 # ============================================================
+
 
 class SessionError(Exception):
     """Base exception for authentication-session failures."""
@@ -86,6 +85,7 @@ class SessionStorageError(SessionError):
 # ============================================================
 # Session data structures
 # ============================================================
+
 
 @dataclass(frozen=True)
 class SessionCookie:
@@ -117,6 +117,7 @@ class RefreshSession:
 # ============================================================
 # Redis key helpers
 # ============================================================
+
 
 def refresh_token_key(
     token_hash: str,
@@ -220,6 +221,7 @@ return redis.call("DEL", key)
 # Authentication session service
 # ============================================================
 
+
 class AuthSessionService:
     """
     Shared authentication-session manager.
@@ -239,14 +241,10 @@ class AuthSessionService:
     ) -> None:
 
         if cookie_samesite == "none" and not cookie_secure:
-            raise ValueError(
-                "SameSite=None requires secure cookies"
-            )
+            raise ValueError("SameSite=None requires secure cookies")
 
         if not cookie_path.startswith("/"):
-            raise ValueError(
-                "Cookie path must start with '/'"
-            )
+            raise ValueError("Cookie path must start with '/'")
 
         self.redis = redis_client
         self.cookie_secure = cookie_secure
@@ -263,14 +261,8 @@ class AuthSessionService:
         user_id: int,
     ) -> int:
 
-        if (
-            isinstance(user_id, bool)
-            or not isinstance(user_id, int)
-            or user_id <= 0
-        ):
-            raise ValueError(
-                "user_id must be a positive integer"
-            )
+        if isinstance(user_id, bool) or not isinstance(user_id, int) or user_id <= 0:
+            raise ValueError("user_id must be a positive integer")
 
         return user_id
 
@@ -294,14 +286,9 @@ class AuthSessionService:
             )
 
         except RedisError as exc:
+            logger.exception("Redis authentication-session operation failed")
 
-            logger.exception(
-                "Redis authentication-session operation failed"
-            )
-
-            raise SessionStorageError(
-                "Session storage unavailable"
-            ) from exc
+            raise SessionStorageError("Session storage unavailable") from exc
 
     # --------------------------------------------------------
     # Build session cookies
@@ -326,7 +313,6 @@ class AuthSessionService:
         ]
 
         if self.access_cookie:
-
             cookies.append(
                 SessionCookie(
                     name="access_token",
@@ -353,71 +339,42 @@ class AuthSessionService:
         Retrieve and validate an existing Redis refresh session.
         """
 
-        if (
-            not isinstance(raw_refresh_token, str)
-            or not raw_refresh_token
-        ):
-            raise InvalidRefreshTokenError(
-                "Refresh token missing"
-            )
+        if not isinstance(raw_refresh_token, str) or not raw_refresh_token:
+            raise InvalidRefreshTokenError("Refresh token missing")
 
-        token_hash = hash_token(
-            raw_refresh_token
-        )
+        token_hash = hash_token(raw_refresh_token)
 
-        key = refresh_token_key(
-            token_hash
-        )
+        key = refresh_token_key(token_hash)
 
         try:
-            session_data = self.redis.hgetall(
-                key
-            )
+            session_data = self.redis.hgetall(key)
 
         except RedisError as exc:
+            logger.exception("Unable to retrieve refresh session")
 
-            logger.exception(
-                "Unable to retrieve refresh session"
-            )
-
-            raise SessionStorageError(
-                "Session storage unavailable"
-            ) from exc
+            raise SessionStorageError("Session storage unavailable") from exc
 
         if not session_data:
-            raise InvalidRefreshTokenError(
-                "Invalid or expired refresh token"
-            )
+            raise InvalidRefreshTokenError("Invalid or expired refresh token")
 
         try:
-            user_id = int(
-                session_data["user_id"]
-            )
+            user_id = int(session_data["user_id"])
 
             family_id = session_data["family_id"]
 
             revoked = session_data["revoked"]
 
         except (KeyError, TypeError, ValueError) as exc:
-
-            raise InvalidRefreshTokenError(
-                "Malformed refresh session"
-            ) from exc
+            raise InvalidRefreshTokenError("Malformed refresh session") from exc
 
         if user_id <= 0:
-            raise InvalidRefreshTokenError(
-                "Invalid refresh session user"
-            )
+            raise InvalidRefreshTokenError("Invalid refresh session user")
 
         if not isinstance(family_id, str) or not family_id:
-            raise InvalidRefreshTokenError(
-                "Invalid refresh-token family"
-            )
+            raise InvalidRefreshTokenError("Invalid refresh-token family")
 
         if revoked != "false":
-            raise InvalidRefreshTokenError(
-                "Refresh token revoked"
-            )
+            raise InvalidRefreshTokenError("Refresh token revoked")
 
         return RefreshSession(
             user_id=user_id,
@@ -435,28 +392,19 @@ class AuthSessionService:
         user_id: int,
     ) -> UserSession:
 
-        user_id = self._validate_user_id(
-            user_id
-        )
+        user_id = self._validate_user_id(user_id)
 
         try:
             access_token = create_access_token(
                 user_id=user_id,
             )
 
-            raw_refresh_token, token_hash = (
-                generate_refresh_token()
-            )
+            raw_refresh_token, token_hash = generate_refresh_token()
 
-            family_id = str(
-                uuid.uuid4()
-            )
+            family_id = str(uuid.uuid4())
 
         except Exception as exc:
-
-            logger.exception(
-                "Authentication token generation failed"
-            )
+            logger.exception("Authentication token generation failed")
 
             raise SessionCreationError(
                 "Unable to generate authentication session"
@@ -464,11 +412,7 @@ class AuthSessionService:
 
         result = self._eval(
             CREATE_REFRESH_SCRIPT,
-            [
-                refresh_token_key(
-                    token_hash
-                )
-            ],
+            [refresh_token_key(token_hash)],
             [
                 str(user_id),
                 family_id,
@@ -477,9 +421,7 @@ class AuthSessionService:
         )
 
         if result != 1:
-            raise SessionCreationError(
-                "Unable to persist refresh token"
-            )
+            raise SessionCreationError("Unable to persist refresh token")
 
         return UserSession(
             access_token=access_token,
@@ -503,36 +445,22 @@ class AuthSessionService:
         user_id: int,
     ) -> UserSession:
 
-        user_id = self._validate_user_id(
-            user_id
-        )
+        user_id = self._validate_user_id(user_id)
 
-        if (
-            not isinstance(raw_refresh_token, str)
-            or not raw_refresh_token
-        ):
-            raise InvalidRefreshTokenError(
-                "Refresh token missing"
-            )
+        if not isinstance(raw_refresh_token, str) or not raw_refresh_token:
+            raise InvalidRefreshTokenError("Refresh token missing")
 
-        old_key = refresh_token_key(
-            hash_token(raw_refresh_token)
-        )
+        old_key = refresh_token_key(hash_token(raw_refresh_token))
 
         try:
             access_token = create_access_token(
                 user_id=user_id,
             )
 
-            new_refresh_token, new_token_hash = (
-                generate_refresh_token()
-            )
+            new_refresh_token, new_token_hash = generate_refresh_token()
 
         except Exception as exc:
-
-            logger.exception(
-                "Refresh token generation failed"
-            )
+            logger.exception("Refresh token generation failed")
 
             raise SessionCreationError(
                 "Unable to generate replacement session"
@@ -542,9 +470,7 @@ class AuthSessionService:
             ROTATE_REFRESH_SCRIPT,
             [
                 old_key,
-                refresh_token_key(
-                    new_token_hash
-                ),
+                refresh_token_key(new_token_hash),
             ],
             [
                 str(user_id),
@@ -553,15 +479,9 @@ class AuthSessionService:
         )
 
         if not result:
-            raise InvalidRefreshTokenError(
-                "Invalid or consumed refresh token"
-            )
+            raise InvalidRefreshTokenError("Invalid or consumed refresh token")
 
-        family_id = (
-            result.decode("utf-8")
-            if isinstance(result, bytes)
-            else str(result)
-        )
+        family_id = result.decode("utf-8") if isinstance(result, bytes) else str(result)
 
         return UserSession(
             access_token=access_token,
@@ -585,19 +505,12 @@ class AuthSessionService:
         user_id: int,
     ) -> bool:
 
-        user_id = self._validate_user_id(
-            user_id
-        )
+        user_id = self._validate_user_id(user_id)
 
-        if (
-            not isinstance(raw_refresh_token, str)
-            or not raw_refresh_token
-        ):
+        if not isinstance(raw_refresh_token, str) or not raw_refresh_token:
             return False
 
-        key = refresh_token_key(
-            hash_token(raw_refresh_token)
-        )
+        key = refresh_token_key(hash_token(raw_refresh_token))
 
         result = self._eval(
             REVOKE_REFRESH_SCRIPT,
@@ -618,7 +531,6 @@ class AuthSessionService:
     ) -> None:
 
         for cookie in session.cookies:
-
             response.set_cookie(
                 key=cookie.name,
                 value=cookie.value,
@@ -642,7 +554,6 @@ class AuthSessionService:
             "refresh_token",
             "access_token",
         ):
-
             response.delete_cookie(
                 key=name,
                 path=self.cookie_path,

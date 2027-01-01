@@ -28,6 +28,7 @@ VALID_REGISTRATION = {
 # Fixtures
 # --------------------------------------------------
 
+
 @pytest.fixture
 def mock_db():
     """
@@ -81,6 +82,7 @@ def client(mock_db):
 # Helper functions
 # --------------------------------------------------
 
+
 def register(client, data=None):
 
     if data is None:
@@ -102,6 +104,7 @@ def get_created_user(mock_db):
 # --------------------------------------------------
 # Test 1: Successful registration
 # --------------------------------------------------
+
 
 def test_register_customer_success(
     client,
@@ -133,6 +136,7 @@ def test_register_customer_success(
 # Test 2: Password is securely hashed
 # --------------------------------------------------
 
+
 def test_register_hashes_password(
     client,
     mock_db,
@@ -158,6 +162,7 @@ def test_register_hashes_password(
 # Test 3: Sensitive fields are excluded
 # --------------------------------------------------
 
+
 def test_register_response_excludes_credentials(
     client,
 ):
@@ -178,6 +183,7 @@ def test_register_response_excludes_credentials(
 # --------------------------------------------------
 # Test 4: Invalid name
 # --------------------------------------------------
+
 
 @pytest.mark.parametrize(
     "invalid_name",
@@ -208,6 +214,7 @@ def test_register_invalid_name(
 # --------------------------------------------------
 # Test 5: Invalid email
 # --------------------------------------------------
+
 
 @pytest.mark.parametrize(
     "invalid_email",
@@ -240,6 +247,7 @@ def test_register_invalid_email(
 # Test 6: Invalid UK phone number
 # --------------------------------------------------
 
+
 @pytest.mark.parametrize(
     "invalid_phone",
     [
@@ -270,6 +278,7 @@ def test_register_invalid_phone(
 # --------------------------------------------------
 # Test 7: Weak passwords
 # --------------------------------------------------
+
 
 @pytest.mark.parametrize(
     "weak_password",
@@ -304,6 +313,7 @@ def test_register_weak_password(
 # Test 8: Password confirmation mismatch
 # --------------------------------------------------
 
+
 def test_register_password_confirmation_mismatch(
     client,
     mock_db,
@@ -325,6 +335,7 @@ def test_register_password_confirmation_mismatch(
 # Test 9: Duplicate email
 # --------------------------------------------------
 
+
 def test_register_duplicate_email(
     client,
     mock_db,
@@ -335,17 +346,13 @@ def test_register_duplicate_email(
     existing_user.id = 1
     existing_user.email = "craig@example.com"
 
-    mock_db.query.return_value.filter.return_value.first.return_value = (
-        existing_user
-    )
+    mock_db.query.return_value.filter.return_value.first.return_value = existing_user
 
     response = register(client)
 
     assert response.status_code == 409
 
-    assert response.json()["detail"] == (
-        "Email already registered"
-    )
+    assert response.json()["detail"] == ("Email already registered")
 
     mock_db.add.assert_not_called()
 
@@ -353,6 +360,7 @@ def test_register_duplicate_email(
 # --------------------------------------------------
 # Test 10: Email normalization
 # --------------------------------------------------
+
 
 def test_register_normalizes_email(
     client,
@@ -377,6 +385,7 @@ def test_register_normalizes_email(
 # Test 11: PostgreSQL integrity conflict
 # --------------------------------------------------
 
+
 def test_register_database_integrity_error(
     client,
     mock_db,
@@ -399,14 +408,13 @@ def test_register_database_integrity_error(
 # Test 12: Unexpected database error
 # --------------------------------------------------
 
+
 def test_register_database_failure(
     client,
     mock_db,
 ):
 
-    mock_db.commit.side_effect = SQLAlchemyError(
-        "Database operation failed"
-    )
+    mock_db.commit.side_effect = SQLAlchemyError("Database operation failed")
 
     response = register(client)
 
@@ -418,6 +426,7 @@ def test_register_database_failure(
 # --------------------------------------------------
 # Test 13: Required registration fields
 # --------------------------------------------------
+
 
 @pytest.mark.parametrize(
     "missing_field",

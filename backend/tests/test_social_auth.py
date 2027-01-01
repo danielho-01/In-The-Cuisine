@@ -18,7 +18,7 @@ Test coverage:
 - Explicit social account link initiation and callback handling.
 """
 
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import (
     MagicMock,
@@ -47,14 +47,9 @@ from app.services.social_auth.oauth_flow import (
 
 VALID_STATE = "valid_format_state_string_32_chars_minimum"
 
-BROWSER_COOKIE_NAME = (
-    f"oauth_browser_{VALID_STATE}"
-)
+BROWSER_COOKIE_NAME = f"oauth_browser_{VALID_STATE}"
 
-GOOGLE_AUTH_URL = (
-    "https://accounts.google.com/o/oauth2/v2/auth"
-    "?client_id=test"
-)
+GOOGLE_AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth?client_id=test"
 
 
 def _build_link_test_app(mock_db, current_user, reauth_at):
@@ -69,8 +64,8 @@ def _build_link_test_app(mock_db, current_user, reauth_at):
         return await call_next(request)
 
     test_app.dependency_overrides[get_db] = lambda: mock_db
-    test_app.dependency_overrides[social_auth_router.get_current_user] = (
-        lambda: current_user
+    test_app.dependency_overrides[social_auth_router.get_current_user] = lambda: (
+        current_user
     )
     return test_app
 
@@ -78,6 +73,7 @@ def _build_link_test_app(mock_db, current_user, reauth_at):
 # ============================================================
 # Fixtures
 # ============================================================
+
 
 @pytest.fixture
 def mock_db():
@@ -105,42 +101,32 @@ def client(mock_db):
     def override_get_db():
         yield mock_db
 
-    previous_override = (
-        app.dependency_overrides.get(get_db)
-    )
+    previous_override = app.dependency_overrides.get(get_db)
 
-    app.dependency_overrides[get_db] = (
-        override_get_db
-    )
+    app.dependency_overrides[get_db] = override_get_db
 
     try:
-
         with TestClient(
             app,
             follow_redirects=False,
         ) as test_client:
-
             yield test_client
 
     finally:
-
         if previous_override is None:
-
             app.dependency_overrides.pop(
                 get_db,
                 None,
             )
 
         else:
-
-            app.dependency_overrides[get_db] = (
-                previous_override
-            )
+            app.dependency_overrides[get_db] = previous_override
 
 
 # ============================================================
 # 1. Login Initiation
 # ============================================================
+
 
 @patch(
     "app.services.social_auth.oauth_flow."
@@ -160,29 +146,19 @@ def test_initiate_social_login_success(
         "browser_secret": "test_secret",
     }
 
-    response = client.get(
-        "/auth/social/login/google"
-    )
+    response = client.get("/auth/social/login/google")
 
     assert response.status_code == 302
 
-    assert (
-        "accounts.google.com"
-        in response.headers["location"]
-    )
+    assert "accounts.google.com" in response.headers["location"]
 
     cookie_names = [
-        name
-        for name in response.cookies.keys()
-        if name.startswith("oauth_browser_")
+        name for name in response.cookies if name.startswith("oauth_browser_")
     ]
 
     assert len(cookie_names) == 1
 
-    assert (
-        BROWSER_COOKIE_NAME
-        in response.cookies
-    )
+    assert BROWSER_COOKIE_NAME in response.cookies
 
     mock_get_data.assert_awaited_once_with(
         provider_name="google",
@@ -198,20 +174,17 @@ def test_initiate_social_login_unsupported_provider(
     Verify that unsupported social authentication providers are rejected.
     """
 
-    response = client.get(
-        "/auth/social/login/facebook"
-    )
+    response = client.get("/auth/social/login/facebook")
 
     assert response.status_code == 400
 
-    assert response.json()["detail"] == (
-        "Unsupported social authentication provider."
-    )
+    assert response.json()["detail"] == ("Unsupported social authentication provider.")
 
 
 # ============================================================
 # 2. Browser-Binding Cookie Validation
 # ============================================================
+
 
 def test_callback_missing_browser_cookie(
     client: TestClient,
@@ -230,15 +203,13 @@ def test_callback_missing_browser_cookie(
 
     assert response.status_code == 303
 
-    assert (
-        "error=expired_session"
-        in response.headers["location"]
-    )
+    assert "error=expired_session" in response.headers["location"]
 
 
 # ============================================================
 # 3. Provider Authentication Errors
 # ============================================================
+
 
 def test_callback_provider_error(
     client: TestClient,
@@ -257,20 +228,15 @@ def test_callback_provider_error(
 
     assert response.status_code == 303
 
-    assert (
-        "error=access_denied"
-        in response.headers["location"]
-    )
+    assert "error=access_denied" in response.headers["location"]
 
 
 # ============================================================
 # 4. Expired or Consumed OAuth Transactions
 # ============================================================
 
-@patch(
-    "app.services.social_auth.oauth_flow."
-    "OAuthFlowService.handle_provider_callback"
-)
+
+@patch("app.services.social_auth.oauth_flow.OAuthFlowService.handle_provider_callback")
 def test_callback_replayed_transaction(
     mock_handle_callback,
     client: TestClient,
@@ -279,10 +245,8 @@ def test_callback_replayed_transaction(
     Verify that expired or consumed OAuth transactions are rejected.
     """
 
-    mock_handle_callback.side_effect = (
-        OAuthFlowError(
-            "Expired or consumed OAuth transaction"
-        )
+    mock_handle_callback.side_effect = OAuthFlowError(
+        "Expired or consumed OAuth transaction"
     )
 
     client.cookies.set(
@@ -300,10 +264,7 @@ def test_callback_replayed_transaction(
 
     assert response.status_code == 303
 
-    assert (
-        "error=authentication_failed"
-        in response.headers["location"]
-    )
+    assert "error=authentication_failed" in response.headers["location"]
 
     mock_handle_callback.assert_awaited_once()
 
@@ -312,10 +273,8 @@ def test_callback_replayed_transaction(
 # 5. Unverified Social Identity Rejection
 # ============================================================
 
-@patch(
-    "app.services.social_auth.oauth_flow."
-    "OAuthFlowService.handle_provider_callback"
-)
+
+@patch("app.services.social_auth.oauth_flow.OAuthFlowService.handle_provider_callback")
 def test_callback_unverified_email_rejection(
     mock_handle_callback,
     client: TestClient,
@@ -348,14 +307,9 @@ def test_callback_unverified_email_rejection(
         "secret",
     )
 
-    with patch(
-        "app.routers.social_auth.authenticate_social_identity"
-    ) as mock_link:
-
-        mock_link.side_effect = (
-            SocialAccountCreationError(
-                "Verified email is required for registration"
-            )
+    with patch("app.routers.social_auth.authenticate_social_identity") as mock_link:
+        mock_link.side_effect = SocialAccountCreationError(
+            "Verified email is required for registration"
         )
 
         response = client.get(
@@ -368,10 +322,7 @@ def test_callback_unverified_email_rejection(
 
         assert response.status_code == 303
 
-        assert (
-            "error=account_validation_failed"
-            in response.headers["location"]
-        )
+        assert "error=account_validation_failed" in response.headers["location"]
 
         mock_link.assert_called_once()
 
@@ -384,6 +335,7 @@ def test_callback_unverified_email_rejection(
 # 6. Explicit Social Account Linking
 # ============================================================
 
+
 def test_initiate_social_link_requires_authentication(
     client: TestClient,
 ):
@@ -391,9 +343,7 @@ def test_initiate_social_link_requires_authentication(
     Verify that unauthenticated link requests are rejected with 401.
     """
 
-    response = client.get(
-        "/auth/social/link/google"
-    )
+    response = client.get("/auth/social/link/google")
 
     assert response.status_code == 401
 
@@ -415,7 +365,7 @@ def test_initiate_social_link_success_with_recent_reauth(
         email="customer@example.com",
         deleted_at=None,
     )
-    recent_reauth = datetime.now(timezone.utc) - timedelta(minutes=1)
+    recent_reauth = datetime.now(UTC) - timedelta(minutes=1)
     link_app = _build_link_test_app(mock_db, fake_user, recent_reauth)
 
     mock_get_data.return_value = {
@@ -425,9 +375,7 @@ def test_initiate_social_link_success_with_recent_reauth(
     }
 
     with TestClient(link_app, follow_redirects=False) as isolated_client:
-        response = isolated_client.get(
-            "/auth/social/link/google"
-        )
+        response = isolated_client.get("/auth/social/link/google")
 
     assert response.status_code == 302
     assert "accounts.google.com" in response.headers["location"]
@@ -458,23 +406,18 @@ def test_initiate_social_link_stale_reauth_returns_403(
         email="customer@example.com",
         deleted_at=None,
     )
-    stale_reauth = datetime.now(timezone.utc) - timedelta(minutes=6)
+    stale_reauth = datetime.now(UTC) - timedelta(minutes=6)
     link_app = _build_link_test_app(mock_db, fake_user, stale_reauth)
 
     with TestClient(link_app, follow_redirects=False) as isolated_client:
-        response = isolated_client.get(
-            "/auth/social/link/google"
-        )
+        response = isolated_client.get("/auth/social/link/google")
 
     assert response.status_code == 403
     mock_get_data.assert_not_awaited()
 
 
 @pytest.mark.parametrize("provider", ["google", "microsoft"])
-@patch(
-    "app.services.social_auth.oauth_flow."
-    "OAuthFlowService.handle_provider_callback"
-)
+@patch("app.services.social_auth.oauth_flow.OAuthFlowService.handle_provider_callback")
 def test_callback_link_mode_success_commits_and_redirects(
     mock_handle_callback,
     provider,
@@ -485,7 +428,7 @@ def test_callback_link_mode_success_commits_and_redirects(
     Verify mode='link' links the identity to the bound user and redirects to dashboard.
     """
 
-    reauth_time = datetime.now(timezone.utc) - timedelta(minutes=2)
+    reauth_time = datetime.now(UTC) - timedelta(minutes=2)
     existing_user = SimpleNamespace(id=42, email="customer@example.com")
     mock_db.get.return_value = existing_user
 
@@ -513,9 +456,7 @@ def test_callback_link_mode_success_commits_and_redirects(
         "secret",
     )
 
-    with patch(
-        "app.routers.social_auth.link_social_identity"
-    ) as mock_link_identity:
+    with patch("app.routers.social_auth.link_social_identity") as mock_link_identity:
         response = client.get(
             f"/auth/social/callback/{provider}",
             params={
@@ -525,19 +466,14 @@ def test_callback_link_mode_success_commits_and_redirects(
         )
 
     assert response.status_code == 303
-    assert response.headers["location"].endswith(
-        f"/dashboard?linked={provider}"
-    )
+    assert response.headers["location"].endswith(f"/dashboard?linked={provider}")
     mock_link_identity.assert_called_once()
     mock_db.flush.assert_called_once()
     mock_db.commit.assert_called_once()
     mock_db.rollback.assert_not_called()
 
 
-@patch(
-    "app.services.social_auth.oauth_flow."
-    "OAuthFlowService.handle_provider_callback"
-)
+@patch("app.services.social_auth.oauth_flow.OAuthFlowService.handle_provider_callback")
 def test_callback_link_mode_conflict_rolls_back(
     mock_handle_callback,
     client: TestClient,
@@ -547,7 +483,7 @@ def test_callback_link_mode_conflict_rolls_back(
     Verify mode='link' rolls back on conflict without committing.
     """
 
-    reauth_time = datetime.now(timezone.utc) - timedelta(minutes=2)
+    reauth_time = datetime.now(UTC) - timedelta(minutes=2)
     existing_user = SimpleNamespace(id=42, email="customer@example.com")
     mock_db.get.return_value = existing_user
 
@@ -593,10 +529,7 @@ def test_callback_link_mode_conflict_rolls_back(
     mock_db.commit.assert_not_called()
 
 
-@patch(
-    "app.services.social_auth.oauth_flow."
-    "OAuthFlowService.handle_provider_callback"
-)
+@patch("app.services.social_auth.oauth_flow.OAuthFlowService.handle_provider_callback")
 def test_callback_link_mode_stale_reauth_redirects_with_reauth_required(
     mock_handle_callback,
     client: TestClient,
@@ -606,7 +539,7 @@ def test_callback_link_mode_stale_reauth_redirects_with_reauth_required(
     Verify mode='link' redirects with reauth_required when link_social_identity rejects reauth.
     """
 
-    stale_reauth = datetime.now(timezone.utc) - timedelta(minutes=15)
+    stale_reauth = datetime.now(UTC) - timedelta(minutes=15)
     existing_user = SimpleNamespace(id=42, email="customer@example.com")
     mock_db.get.return_value = existing_user
 

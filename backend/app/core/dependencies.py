@@ -48,6 +48,7 @@ bearer_scheme = HTTPBearer(
 # Current Authenticated User
 # ============================================================
 
+
 def get_current_user(
     credentials: Annotated[
         HTTPAuthorizationCredentials | None,
@@ -124,14 +125,10 @@ def get_current_user(
             },
         )
 
-        user_id = int(
-            payload["sub"]
-        )
+        user_id = int(payload["sub"])
 
         if user_id <= 0:
-            raise ValueError(
-                "Invalid user ID"
-            )
+            raise ValueError("Invalid user ID")
 
     except (
         InvalidTokenError,
@@ -139,7 +136,6 @@ def get_current_user(
         TypeError,
         KeyError,
     ):
-
         raise credentials_exception
 
     # --------------------------------------------------------

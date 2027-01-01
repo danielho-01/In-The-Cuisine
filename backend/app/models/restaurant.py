@@ -58,6 +58,6 @@ class Restaurant(Base):
     )
 
     menu_items = relationship(
-    "MenuItem",
-    back_populates="restaurant",
+        "MenuItem",
+        back_populates="restaurant",
     )

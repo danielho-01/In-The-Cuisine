@@ -71,6 +71,7 @@ async_redis_client = aioredis.Redis.from_url(
 # Redis health check
 # ============================================================
 
+
 def redis_health_check() -> bool:
     """Check whether sync Redis is reachable."""
     try:
@@ -92,6 +93,7 @@ async def async_redis_health_check() -> bool:
 # ============================================================
 # Redis connection cleanup
 # ============================================================
+
 
 def close_redis_connection() -> None:
     """Close synchronous Redis connection pool."""

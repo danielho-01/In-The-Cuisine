@@ -16,8 +16,8 @@ Validates:
 Uses synchronous SQLAlchemy sessions with PostgreSQL.
 """
 
-from datetime import UTC, datetime, timedelta
 import os
+from datetime import UTC, datetime, timedelta
 
 import pytest
 from sqlalchemy import create_engine, select
@@ -45,6 +45,7 @@ GOOGLE_ISSUER = "https://accounts.google.com"
 # Test Database Configuration
 # ============================================================
 
+
 def _test_database_url() -> str:
     """
     Validate the PostgreSQL test database configuration.
@@ -55,16 +56,11 @@ def _test_database_url() -> str:
     raw_url = os.environ.get("TEST_DATABASE_URL")
 
     if not raw_url:
-        raise RuntimeError(
-            "TEST_DATABASE_URL environment variable is not set."
-        )
+        raise RuntimeError("TEST_DATABASE_URL environment variable is not set.")
 
     url = make_url(raw_url)
 
-    if (
-        url.database != "in_the_cuisine_test"
-        or url.get_backend_name() != "postgresql"
-    ):
+    if url.database != "in_the_cuisine_test" or url.get_backend_name() != "postgresql":
         raise RuntimeError(
             "Invalid test database configuration. "
             "Tests must use the PostgreSQL database "
@@ -72,31 +68,28 @@ def _test_database_url() -> str:
         )
 
     # Convert the connection to the synchronous PostgreSQL driver.
-    url = url.set(
-        drivername="postgresql+psycopg2"
-    )
+    url = url.set(drivername="postgresql+psycopg2")
 
-    return url.render_as_string(
-        hide_password=False
-    )
+    return url.render_as_string(hide_password=False)
 
 
 # ============================================================
 # Database Session Fixture
 # ============================================================
 
+
 @pytest.fixture
 def db_session():
     """
-    Provide an isolated synchronous database session.
+        Provide an isolated synchronous database session.
 
-    Each test:
-- Opens a database connection.
-- Begins an outer transaction.
-- Uses SAVEPOINT-based session isolation.
-- Rolls back the outer transaction after completion.
+        Each test:
+    - Opens a database connection.
+    - Begins an outer transaction.
+    - Uses SAVEPOINT-based session isolation.
+    - Rolls back the outer transaction after completion.
 
-    Changes never persist beyond the test.
+        Changes never persist beyond the test.
     """
 
     engine = create_engine(
@@ -106,34 +99,29 @@ def db_session():
     )
 
     try:
-
         with engine.connect() as connection:
-
             transaction = connection.begin()
 
             try:
-
                 with Session(
                     bind=connection,
                     expire_on_commit=False,
                     join_transaction_mode="create_savepoint",
                 ) as session:
-
                     yield session
 
             finally:
-
                 if transaction.is_active:
                     transaction.rollback()
 
     finally:
-
         engine.dispose()
 
 
 # ============================================================
 # Test Helpers
 # ============================================================
+
 
 def _claims(
     subject: str,
@@ -177,6 +165,7 @@ def _user(
 # ============================================================
 # Social Authentication Tests
 # ============================================================
+
 
 def test_authenticate_new_social_customer(db_session):
     """New social identity creates a customer and mapping."""
@@ -228,7 +217,6 @@ def test_authenticate_unverified_email_fails(db_session):
         SocialAccountCreationError,
         match="Verified email is required",
     ):
-
         authenticate_social_identity(
             db_session,
             provider="google",
@@ -248,7 +236,6 @@ def test_authenticate_missing_email_fails(db_session):
         SocialAccountCreationError,
         match="Email is required",
     ):
-
         authenticate_social_identity(
             db_session,
             provider="google",
@@ -267,7 +254,6 @@ def test_authenticate_missing_customer_name_fails(db_session):
         SocialAccountCreationError,
         match="Customer name is required",
     ):
-
         authenticate_social_identity(
             db_session,
             provider="google",
@@ -293,7 +279,6 @@ def test_authenticate_existing_email_conflict(db_session):
         SocialAccountConflictError,
         match="sign in and explicitly link it",
     ):
-
         authenticate_social_identity(
             db_session,
             provider="google",
@@ -316,7 +301,6 @@ def test_authenticate_case_insensitive_email_collision(db_session):
     )
 
     with pytest.raises(SocialAccountConflictError):
-
         authenticate_social_identity(
             db_session,
             provider="google",
@@ -355,7 +339,6 @@ def test_authenticate_soft_deleted_customer_rejects(db_session):
         SocialAccountError,
         match="Linked customer account is unavailable",
     ):
-
         authenticate_social_identity(
             db_session,
             provider="google",
@@ -369,6 +352,7 @@ def test_authenticate_soft_deleted_customer_rejects(db_session):
 # ============================================================
 # Explicit Account Linking Tests
 # ============================================================
+
 
 def test_link_social_identity_success(db_session):
     """Authenticated customers can explicitly link identities."""
@@ -438,7 +422,6 @@ def test_link_social_identity_past_five_minute_window_fails(db_session):
         SocialAccountLinkError,
         match="Recent reauthentication is required",
     ):
-
         link_social_identity(
             db_session,
             authenticated_user=user,
@@ -465,7 +448,6 @@ def test_link_social_identity_missing_reauth_fails(db_session):
         SocialAccountLinkError,
         match="Recent reauthentication is required",
     ):
-
         link_social_identity(
             db_session,
             authenticated_user=user,
@@ -522,7 +504,6 @@ def test_link_social_identity_soft_deleted_user_fails(db_session):
             SocialAccountConflictError,
         )
     ):
-
         link_social_identity(
             db_session,
             authenticated_user=deleted_user,
@@ -551,7 +532,6 @@ def test_link_social_identity_stale_reauth_fails(db_session):
         SocialAccountLinkError,
         match="Recent reauthentication is required",
     ):
-
         link_social_identity(
             db_session,
             authenticated_user=user,
@@ -578,7 +558,6 @@ def test_link_social_identity_invalid_reauth_type_fails(db_session):
         SocialAccountLinkError,
         match="Recent reauthentication is required",
     ):
-
         link_social_identity(
             db_session,
             authenticated_user=user,
@@ -605,7 +584,6 @@ def test_link_social_identity_non_customer_rejects(db_session):
         SocialAccountLinkError,
         match="Only customer accounts may be linked",
     ):
-
         link_social_identity(
             db_session,
             authenticated_user=admin,
@@ -652,7 +630,6 @@ def test_link_identity_already_linked_to_another_customer_fails(db_session):
         SocialAccountConflictError,
         match="Social identity is already linked",
     ):
-
         link_social_identity(
             db_session,
             authenticated_user=user_b,
@@ -665,6 +642,7 @@ def test_link_identity_already_linked_to_another_customer_fails(db_session):
 # ============================================================
 # Database Constraint Tests
 # ============================================================
+
 
 def test_duplicate_social_identity_mapping_is_rejected(db_session):
     """Duplicate social identity mappings violate database uniqueness."""
@@ -692,7 +670,6 @@ def test_duplicate_social_identity_mapping_is_rejected(db_session):
 
     # Isolate the expected constraint violation.
     with pytest.raises(IntegrityError), db_session.begin_nested():
-
         db_session.add(
             SocialIdentity(
                 user_id=user2.id,
@@ -722,6 +699,7 @@ def test_duplicate_social_identity_mapping_is_rejected(db_session):
 # Microsoft Issuer Validation
 # ============================================================
 
+
 def test_microsoft_issuer_mismatch_rejects(db_session):
     """Invalid Microsoft tenant issuer URLs are rejected."""
 
@@ -729,17 +707,13 @@ def test_microsoft_issuer_mismatch_rejects(db_session):
         SocialAccountError,
         match="Invalid Microsoft tenant issuer",
     ):
-
         authenticate_social_identity(
             db_session,
             provider="microsoft",
             claims=_claims(
                 "ms_sub_123",
                 "msuser@example.com",
-                issuer=(
-                    "https://login.microsoftonline.com/"
-                    "invalid-tenant/v2.0"
-                ),
+                issuer=("https://login.microsoftonline.com/invalid-tenant/v2.0"),
             ),
             customer_name="MS User",
         )

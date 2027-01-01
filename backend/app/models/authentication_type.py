@@ -22,4 +22,3 @@ class AuthenticationType(Base):
         "UserAuthentication",
         back_populates="authentication_type",
     )
-    

@@ -17,13 +17,10 @@ TEST_TENANT_ID = "12345678-1234-5678-9abc-123456789abc"
 
 TEST_REDIRECT_URI = "https://app.example.test/callback"
 
-GOOGLE_AUTHORIZATION_ENDPOINT = (
-    "https://accounts.google.com/o/oauth2/v2/auth"
-)
+GOOGLE_AUTHORIZATION_ENDPOINT = "https://accounts.google.com/o/oauth2/v2/auth"
 
 MICROSOFT_AUTHORIZATION_ENDPOINT = (
-    "https://login.microsoftonline.com/"
-    f"{TEST_TENANT_ID}/oauth2/v2.0/authorize"
+    f"https://login.microsoftonline.com/{TEST_TENANT_ID}/oauth2/v2.0/authorize"
 )
 
 MICROSOFT_DISCOVERY_URL = (
@@ -35,6 +32,7 @@ MICROSOFT_DISCOVERY_URL = (
 # ---------------------------------------------------------
 # Fixtures
 # ---------------------------------------------------------
+
 
 @pytest.fixture
 def oidc_env(monkeypatch):
@@ -75,6 +73,7 @@ def oidc_env(monkeypatch):
 # Google Authorization URL
 # ---------------------------------------------------------
 
+
 @pytest.mark.asyncio
 async def test_google_authorization_url_includes_oauth_and_pkce_parameters(
     oidc_env,
@@ -111,9 +110,7 @@ async def test_google_authorization_url_includes_oauth_and_pkce_parameters(
     assert params["nonce"] == [nonce]
 
     assert params["code_challenge_method"] == ["S256"]
-    assert params["code_challenge"] == [
-        pkce_s256_challenge(code_verifier)
-    ]
+    assert params["code_challenge"] == [pkce_s256_challenge(code_verifier)]
 
     provider.discovery.get_metadata.assert_awaited_once_with()
 
@@ -121,6 +118,7 @@ async def test_google_authorization_url_includes_oauth_and_pkce_parameters(
 # ---------------------------------------------------------
 # Microsoft Authorization URL
 # ---------------------------------------------------------
+
 
 @pytest.mark.asyncio
 async def test_microsoft_authorization_url_includes_oauth_and_pkce_parameters(
@@ -148,9 +146,7 @@ async def test_microsoft_authorization_url_includes_oauth_and_pkce_parameters(
     assert parsed.scheme == "https"
     assert parsed.netloc == "login.microsoftonline.com"
 
-    assert parsed.path == (
-        f"/{TEST_TENANT_ID}/oauth2/v2.0/authorize"
-    )
+    assert parsed.path == (f"/{TEST_TENANT_ID}/oauth2/v2.0/authorize")
 
     assert params["client_id"] == ["microsoft-client"]
     assert params["redirect_uri"] == [TEST_REDIRECT_URI]
@@ -163,9 +159,7 @@ async def test_microsoft_authorization_url_includes_oauth_and_pkce_parameters(
     assert params["response_mode"] == ["query"]
 
     assert params["code_challenge_method"] == ["S256"]
-    assert params["code_challenge"] == [
-        pkce_s256_challenge(code_verifier)
-    ]
+    assert params["code_challenge"] == [pkce_s256_challenge(code_verifier)]
 
     provider.discovery.get_metadata.assert_awaited_once_with()
 
@@ -174,15 +168,13 @@ async def test_microsoft_authorization_url_includes_oauth_and_pkce_parameters(
 # Microsoft Discovery Configuration
 # ---------------------------------------------------------
 
+
 def test_microsoft_discovery_url_uses_configured_tenant(
     oidc_env,
 ):
     provider = providers.MicrosoftEntraOIDCProvider()
 
-    assert (
-        provider.discovery.discovery_url
-        == MICROSOFT_DISCOVERY_URL
-    )
+    assert provider.discovery.discovery_url == MICROSOFT_DISCOVERY_URL
 
     assert provider.tenant == TEST_TENANT_ID
 
@@ -190,6 +182,7 @@ def test_microsoft_discovery_url_uses_configured_tenant(
 # ---------------------------------------------------------
 # Authorization Code Exchange
 # ---------------------------------------------------------
+
 
 @pytest.mark.parametrize(
     (
@@ -220,9 +213,7 @@ async def test_exchange_code_posts_expected_form_and_validates_response(
 ):
     provider = provider_class()
 
-    token_endpoint = (
-        "https://issuer.example.test/token"
-    )
+    token_endpoint = "https://issuer.example.test/token"
 
     token_payload = {
         "access_token": "test-access-token",
@@ -238,9 +229,7 @@ async def test_exchange_code_posts_expected_form_and_validates_response(
         }
     )
 
-    validate_response = Mock(
-        return_value=expected_result
-    )
+    validate_response = Mock(return_value=expected_result)
 
     monkeypatch.setattr(
         providers,
@@ -253,9 +242,7 @@ async def test_exchange_code_posts_expected_form_and_validates_response(
     response.raise_for_status = Mock()
 
     client = Mock()
-    client.post = AsyncMock(
-        return_value=response
-    )
+    client.post = AsyncMock(return_value=response)
 
     class AsyncClientContext:
         async def __aenter__(self):
@@ -269,9 +256,7 @@ async def test_exchange_code_posts_expected_form_and_validates_response(
         ):
             return False
 
-    async_client = Mock(
-        return_value=AsyncClientContext()
-    )
+    async_client = Mock(return_value=AsyncClientContext())
 
     monkeypatch.setattr(
         providers.httpx,
@@ -290,9 +275,7 @@ async def test_exchange_code_posts_expected_form_and_validates_response(
 
     provider.discovery.get_metadata.assert_awaited_once_with()
 
-    async_client.assert_called_once_with(
-        timeout=10.0
-    )
+    async_client.assert_called_once_with(timeout=10.0)
 
     client.post.assert_awaited_once_with(
         token_endpoint,
@@ -308,6 +291,4 @@ async def test_exchange_code_posts_expected_form_and_validates_response(
 
     response.raise_for_status.assert_called_once_with()
 
-    validate_response.assert_called_once_with(
-        token_payload
-    )
+    validate_response.assert_called_once_with(token_payload)

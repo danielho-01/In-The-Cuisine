@@ -33,8 +33,7 @@ app.include_router(menu_item_router)
 app.include_router(dietary_requirement_router)
 app.include_router(social_auth_router)
 
+
 @app.get("/")
 def root():
-    return {
-        "message": "In The Cuisine API"
-    }
+    return {"message": "In The Cuisine API"}

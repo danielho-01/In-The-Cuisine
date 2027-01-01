@@ -31,34 +31,29 @@ REQUIRED_METADATA_FIELDS = (
     "jwks_uri",
 )
 
-GOOGLE_DISCOVERY_URL = (
-    "https://accounts.google.com/"
-    ".well-known/openid-configuration"
-)
+GOOGLE_DISCOVERY_URL = "https://accounts.google.com/.well-known/openid-configuration"
 
 GOOGLE_ISSUER = "https://accounts.google.com"
 
 GOOGLE_ENDPOINTS = {
-    "authorization_endpoint": (
-        "https://accounts.google.com/o/oauth2/v2/auth"
-    ),
-    "token_endpoint": (
-        "https://oauth2.googleapis.com/token"
-    ),
-    "jwks_uri": (
-        "https://www.googleapis.com/oauth2/v3/certs"
-    ),
+    "authorization_endpoint": ("https://accounts.google.com/o/oauth2/v2/auth"),
+    "token_endpoint": ("https://oauth2.googleapis.com/token"),
+    "jwks_uri": ("https://www.googleapis.com/oauth2/v3/certs"),
 }
 
-GOOGLE_ENDPOINT_HOSTS = frozenset({
-    "accounts.google.com",
-    "oauth2.googleapis.com",
-    "www.googleapis.com",
-})
+GOOGLE_ENDPOINT_HOSTS = frozenset(
+    {
+        "accounts.google.com",
+        "oauth2.googleapis.com",
+        "www.googleapis.com",
+    }
+)
 
-MICROSOFT_ENDPOINT_HOSTS = frozenset({
-    "login.microsoftonline.com",
-})
+MICROSOFT_ENDPOINT_HOSTS = frozenset(
+    {
+        "login.microsoftonline.com",
+    }
+)
 
 MICROSOFT_DISCOVERY_PATTERN = re.compile(
     r"^/([0-9a-fA-F-]{36})/v2\.0/"
@@ -74,14 +69,10 @@ def _validate_https_url(
     """Return a trusted HTTPS URL or raise an error if it is invalid."""
 
     if not isinstance(value, str) or not value:
-        raise OIDCDiscoveryError(
-            "OIDC endpoint must be a non-empty URL"
-        )
+        raise OIDCDiscoveryError("OIDC endpoint must be a non-empty URL")
 
     if any(char.isspace() or ord(char) < 32 for char in value):
-        raise OIDCDiscoveryError(
-            "OIDC endpoint contains invalid characters"
-        )
+        raise OIDCDiscoveryError("OIDC endpoint contains invalid characters")
 
     if "\\" in value:
         raise OIDCDiscoveryError("Invalid OIDC endpoint URL")
@@ -91,44 +82,28 @@ def _validate_https_url(
         hostname = parsed.hostname
         port = parsed.port
     except ValueError as exc:
-        raise OIDCDiscoveryError(
-            "Malformed OIDC endpoint URL"
-        ) from exc
+        raise OIDCDiscoveryError("Malformed OIDC endpoint URL") from exc
 
     if parsed.scheme != "https":
-        raise OIDCDiscoveryError(
-            "OIDC endpoints must use HTTPS"
-        )
+        raise OIDCDiscoveryError("OIDC endpoints must use HTTPS")
 
     if hostname not in allowed_hosts:
-        raise OIDCDiscoveryError(
-            "Untrusted OIDC endpoint host"
-        )
+        raise OIDCDiscoveryError("Untrusted OIDC endpoint host")
 
     if port not in (None, 443):
-        raise OIDCDiscoveryError(
-            "Unexpected OIDC endpoint port"
-        )
+        raise OIDCDiscoveryError("Unexpected OIDC endpoint port")
 
     if parsed.username is not None or parsed.password is not None:
-        raise OIDCDiscoveryError(
-            "OIDC endpoint credentials are not allowed"
-        )
+        raise OIDCDiscoveryError("OIDC endpoint credentials are not allowed")
 
     if parsed.fragment:
-        raise OIDCDiscoveryError(
-            "OIDC endpoint fragments are not allowed"
-        )
+        raise OIDCDiscoveryError("OIDC endpoint fragments are not allowed")
 
     if parsed.query:
-        raise OIDCDiscoveryError(
-            "OIDC endpoint query parameters are not allowed"
-        )
+        raise OIDCDiscoveryError("OIDC endpoint query parameters are not allowed")
 
     if not parsed.path.startswith("/"):
-        raise OIDCDiscoveryError(
-            "Invalid OIDC endpoint path"
-        )
+        raise OIDCDiscoveryError("Invalid OIDC endpoint path")
 
     return value
 
@@ -144,9 +119,7 @@ def _resolve_provider_configuration(
     """
 
     if not isinstance(discovery_url, str) or not discovery_url:
-        raise OIDCDiscoveryError(
-            "Discovery URL must be a non-empty string"
-        )
+        raise OIDCDiscoveryError("Discovery URL must be a non-empty string")
 
     if discovery_url == GOOGLE_DISCOVERY_URL:
         return GOOGLE_ISSUER, GOOGLE_ENDPOINT_HOSTS
@@ -160,23 +133,16 @@ def _resolve_provider_configuration(
     match = MICROSOFT_DISCOVERY_PATTERN.fullmatch(parsed.path)
 
     if match is None:
-        raise OIDCDiscoveryError(
-            "Unsupported Microsoft discovery URL"
-        )
+        raise OIDCDiscoveryError("Unsupported Microsoft discovery URL")
 
     tenant_id = match.group(1)
 
     try:
         tenant = UUID(tenant_id)
     except ValueError as exc:
-        raise OIDCDiscoveryError(
-            "Invalid Microsoft tenant identifier"
-        ) from exc
+        raise OIDCDiscoveryError("Invalid Microsoft tenant identifier") from exc
 
-    expected_issuer = (
-        "https://login.microsoftonline.com/"
-        f"{tenant}/v2.0"
-    )
+    expected_issuer = f"https://login.microsoftonline.com/{tenant}/v2.0"
 
     return expected_issuer, MICROSOFT_ENDPOINT_HOSTS
 
@@ -193,57 +159,41 @@ def _validate_endpoint_path(
         expected_url = GOOGLE_ENDPOINTS.get(field)
 
         if value != expected_url:
-            raise OIDCDiscoveryError(
-                f"Untrusted Google endpoint: {field}"
-            )
+            raise OIDCDiscoveryError(f"Untrusted Google endpoint: {field}")
 
         return
 
     microsoft_prefix = "https://login.microsoftonline.com/"
     microsoft_suffix = "/v2.0"
 
-    if (
-        not expected_issuer.startswith(microsoft_prefix)
-        or not expected_issuer.endswith(microsoft_suffix)
+    if not expected_issuer.startswith(microsoft_prefix) or not expected_issuer.endswith(
+        microsoft_suffix
     ):
-        raise OIDCDiscoveryError(
-            "Unsupported OIDC issuer configuration"
-        )
+        raise OIDCDiscoveryError("Unsupported OIDC issuer configuration")
 
-    tenant = expected_issuer[
-        len(microsoft_prefix):-len(microsoft_suffix)
-    ]
+    tenant = expected_issuer[len(microsoft_prefix) : -len(microsoft_suffix)]
 
     try:
         validated_tenant = UUID(tenant)
     except ValueError as exc:
-        raise OIDCDiscoveryError(
-            "Invalid Microsoft tenant identifier"
-        ) from exc
+        raise OIDCDiscoveryError("Invalid Microsoft tenant identifier") from exc
 
     tenant = str(validated_tenant)
 
     expected_endpoints = {
         "authorization_endpoint": (
-            "https://login.microsoftonline.com/"
-            f"{tenant}/oauth2/v2.0/authorize"
+            f"https://login.microsoftonline.com/{tenant}/oauth2/v2.0/authorize"
         ),
         "token_endpoint": (
-            "https://login.microsoftonline.com/"
-            f"{tenant}/oauth2/v2.0/token"
+            f"https://login.microsoftonline.com/{tenant}/oauth2/v2.0/token"
         ),
-        "jwks_uri": (
-            "https://login.microsoftonline.com/"
-            f"{tenant}/discovery/v2.0/keys"
-        ),
+        "jwks_uri": (f"https://login.microsoftonline.com/{tenant}/discovery/v2.0/keys"),
     }
 
     expected_url = expected_endpoints.get(field)
 
     if value != expected_url:
-        raise OIDCDiscoveryError(
-            f"Untrusted Microsoft endpoint: {field}"
-        )
+        raise OIDCDiscoveryError(f"Untrusted Microsoft endpoint: {field}")
 
 
 def _validate_metadata(
@@ -255,9 +205,7 @@ def _validate_metadata(
     """Validate discovery metadata and return it as a dictionary."""
 
     if not isinstance(payload, Mapping):
-        raise OIDCDiscoveryError(
-            "OIDC metadata must be a JSON object"
-        )
+        raise OIDCDiscoveryError("OIDC metadata must be a JSON object")
 
     metadata = dict(payload)
 
@@ -265,14 +213,10 @@ def _validate_metadata(
         value = metadata.get(field)
 
         if not isinstance(value, str) or not value.strip():
-            raise OIDCDiscoveryError(
-                f"Missing or invalid OIDC metadata field: {field}"
-            )
+            raise OIDCDiscoveryError(f"Missing or invalid OIDC metadata field: {field}")
 
     if metadata["issuer"] != expected_issuer:
-        raise OIDCDiscoveryError(
-            "OIDC discovery issuer mismatch"
-        )
+        raise OIDCDiscoveryError("OIDC discovery issuer mismatch")
 
     endpoint_fields = (
         "authorization_endpoint",
@@ -294,34 +238,23 @@ def _validate_metadata(
             expected_issuer=expected_issuer,
         )
 
-    algorithms = metadata.get(
-        "id_token_signing_alg_values_supported"
-    )
+    algorithms = metadata.get("id_token_signing_alg_values_supported")
 
     if (
         not isinstance(algorithms, list)
         or not all(isinstance(value, str) for value in algorithms)
         or "RS256" not in algorithms
     ):
-        raise OIDCDiscoveryError(
-            "Provider must advertise RS256"
-        )
+        raise OIDCDiscoveryError("Provider must advertise RS256")
 
-    pkce_methods = metadata.get(
-        "code_challenge_methods_supported"
-    )
+    pkce_methods = metadata.get("code_challenge_methods_supported")
 
     if pkce_methods is not None and (
         not isinstance(pkce_methods, list)
-        or not all(
-            isinstance(value, str)
-            for value in pkce_methods
-        )
+        or not all(isinstance(value, str) for value in pkce_methods)
         or "S256" not in pkce_methods
     ):
-        raise OIDCDiscoveryError(
-            "Provider does not advertise PKCE S256"
-        )
+        raise OIDCDiscoveryError("Provider does not advertise PKCE S256")
 
     return metadata
 
@@ -341,14 +274,10 @@ class OIDCDiscoveryClient:
             or not isinstance(ttl_seconds, int)
             or ttl_seconds <= 0
         ):
-            raise ValueError(
-                "Discovery cache TTL must be a positive integer"
-            )
+            raise ValueError("Discovery cache TTL must be a positive integer")
 
         if isinstance(timeout, bool):
-            raise TypeError(
-                "Discovery HTTP timeout must be a positive finite number"
-            )
+            raise TypeError("Discovery HTTP timeout must be a positive finite number")
 
         try:
             timeout_value = float(timeout)
@@ -358,9 +287,7 @@ class OIDCDiscoveryClient:
             ) from exc
 
         if not math.isfinite(timeout_value) or timeout_value <= 0:
-            raise ValueError(
-                "Discovery HTTP timeout must be a positive finite number"
-            )
+            raise ValueError("Discovery HTTP timeout must be a positive finite number")
 
         (
             self.expected_issuer,
@@ -383,9 +310,7 @@ class OIDCDiscoveryClient:
         if self._metadata is None:
             return False
 
-        return (
-            time.monotonic() - self._fetched_at
-        ) < self.ttl_seconds
+        return (time.monotonic() - self._fetched_at) < self.ttl_seconds
 
     async def get_metadata(
         self,
@@ -431,9 +356,7 @@ class OIDCDiscoveryClient:
 
                     body = bytearray()
 
-                    async for chunk in response.aiter_bytes(
-                        chunk_size=8192
-                    ):
+                    async for chunk in response.aiter_bytes(chunk_size=8192):
                         if len(body) + len(chunk) > MAX_METADATA_BYTES:
                             raise OIDCDiscoveryError(
                                 "OIDC metadata response is too large"
@@ -444,13 +367,9 @@ class OIDCDiscoveryClient:
                 payload = json.loads(body)
 
         except httpx.HTTPError as exc:
-            raise OIDCDiscoveryError(
-                "OIDC discovery request failed"
-            ) from exc
+            raise OIDCDiscoveryError("OIDC discovery request failed") from exc
         except (ValueError, UnicodeDecodeError) as exc:
-            raise OIDCDiscoveryError(
-                "OIDC discovery returned invalid JSON"
-            ) from exc
+            raise OIDCDiscoveryError("OIDC discovery returned invalid JSON") from exc
 
         return _validate_metadata(
             payload,

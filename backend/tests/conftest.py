@@ -33,8 +33,7 @@ def integration_engine():
         or parsed_url.database != ALLOWED_TEST_DATABASE
     ):
         pytest.fail(
-            "Integration tests must use "
-            "the in_the_cuisine_test PostgreSQL database."
+            "Integration tests must use the in_the_cuisine_test PostgreSQL database."
         )
 
     engine = create_engine(
@@ -44,9 +43,7 @@ def integration_engine():
 
     try:
         with engine.connect() as connection:
-            database_name = connection.scalar(
-                text("SELECT current_database()")
-            )
+            database_name = connection.scalar(text("SELECT current_database()"))
 
             if database_name != ALLOWED_TEST_DATABASE:
                 pytest.fail("Connected to an unexpected database.")

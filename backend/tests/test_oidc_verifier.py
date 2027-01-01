@@ -250,6 +250,7 @@ async def test_missing_or_malformed_header_is_rejected(monkeypatch, header):
 @pytest.mark.asyncio
 async def test_malformed_jwt_header_is_rejected(monkeypatch):
     """Convert malformed JWT header errors into IDTokenValidationError."""
+
     def raise_jwt_error(token):
         raise JWTError("bad header")
 
@@ -397,8 +398,7 @@ def test_microsoft_expected_issuer_normalizes_uuid():
     """Normalize Microsoft tenant UUID casing when constructing trusted issuer."""
     tenant_id = "12345678-1234-5678-9ABC-123456789ABC"
     assert verifier.microsoft_expected_issuer(tenant_id) == (
-        "https://login.microsoftonline.com/"
-        "12345678-1234-5678-9abc-123456789abc/v2.0"
+        "https://login.microsoftonline.com/12345678-1234-5678-9abc-123456789abc/v2.0"
     )
 
 

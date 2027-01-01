@@ -40,9 +40,7 @@ from passlib.context import CryptContext
 
 BASE_DIR = Path(__file__).resolve().parents[2]
 
-load_dotenv(
-    BASE_DIR / ".env"
-)
+load_dotenv(BASE_DIR / ".env")
 
 
 # ============================================================
@@ -94,6 +92,7 @@ REFRESH_TOKEN_EXPIRE_DAYS = 7
 # Access-token generation
 # ============================================================
 
+
 def create_access_token(
     user_id: int,
 ) -> str:
@@ -103,12 +102,7 @@ def create_access_token(
     The subject claim contains the application user ID.
     """
 
-    expires_at = (
-        datetime.now(UTC)
-        + timedelta(
-            minutes=ACCESS_TOKEN_EXPIRE_MINUTES
-        )
-    )
+    expires_at = datetime.now(UTC) + timedelta(minutes=ACCESS_TOKEN_EXPIRE_MINUTES)
 
     payload = {
         "sub": str(user_id),
@@ -126,6 +120,7 @@ def create_access_token(
 # Refresh-token generation
 # ============================================================
 
+
 def generate_refresh_token() -> tuple[str, str]:
     """
     Generate a cryptographically secure refresh token.
@@ -142,9 +137,7 @@ def generate_refresh_token() -> tuple[str, str]:
 
     raw_token = secrets.token_urlsafe(64)
 
-    token_hash = hashlib.sha256(
-        raw_token.encode("utf-8")
-    ).hexdigest()
+    token_hash = hashlib.sha256(raw_token.encode("utf-8")).hexdigest()
 
     return raw_token, token_hash
 
@@ -152,6 +145,7 @@ def generate_refresh_token() -> tuple[str, str]:
 # ============================================================
 # Refresh-token hashing
 # ============================================================
+
 
 def hash_token(
     raw_token: str,
@@ -165,6 +159,4 @@ def hash_token(
         - Logout and revocation.
     """
 
-    return hashlib.sha256(
-        raw_token.encode("utf-8")
-    ).hexdigest()
+    return hashlib.sha256(raw_token.encode("utf-8")).hexdigest()

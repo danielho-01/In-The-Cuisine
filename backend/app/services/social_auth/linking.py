@@ -56,22 +56,17 @@ def _validate_identity(
         prefix = "https://login.microsoftonline.com/"
         suffix = "/v2.0"
 
-        if (
-            not claims.issuer.startswith(prefix)
-            or not claims.issuer.endswith(suffix)
-        ):
+        if not claims.issuer.startswith(prefix) or not claims.issuer.endswith(suffix):
             raise SocialAccountError("Unexpected Microsoft issuer")
 
-        tenant = claims.issuer[len(prefix):-len(suffix)]
+        tenant = claims.issuer[len(prefix) : -len(suffix)]
 
         try:
             if str(UUID(tenant)) != tenant:
                 raise ValueError("Noncanonical tenant ID")
 
         except ValueError as exc:
-            raise SocialAccountError(
-                "Invalid Microsoft tenant issuer"
-            ) from exc
+            raise SocialAccountError("Invalid Microsoft tenant issuer") from exc
 
 
 def _find_identity(
@@ -99,9 +94,7 @@ def _get_active_user(
     user = db.get(User, user_id)
 
     if user is None or user.deleted_at is not None:
-        raise SocialAccountError(
-            "Linked customer account is unavailable"
-        )
+        raise SocialAccountError("Linked customer account is unavailable")
 
     return user
 
@@ -138,11 +131,8 @@ def authenticate_social_identity(
     identity = _find_identity(db, claims)
 
     if identity is not None:
-
         if identity.provider != provider:
-            raise SocialAccountConflictError(
-                "Social provider mapping mismatch"
-            )
+            raise SocialAccountConflictError("Social provider mapping mismatch")
 
         return _get_active_user(
             db,
@@ -153,55 +143,34 @@ def authenticate_social_identity(
     # 2. Validate registration requirements
     # --------------------------------------------------------
 
-    if (
-        not isinstance(claims.email, str)
-        or not claims.email.strip()
-    ):
-        raise SocialAccountCreationError(
-            "Email is required for registration"
-        )
+    if not isinstance(claims.email, str) or not claims.email.strip():
+        raise SocialAccountCreationError("Email is required for registration")
 
     if claims.email_verified is not True:
-        raise SocialAccountCreationError(
-            "Verified email is required for registration"
-        )
+        raise SocialAccountCreationError("Verified email is required for registration")
 
-    if (
-        not isinstance(customer_name, str)
-        or not customer_name.strip()
-    ):
-        raise SocialAccountCreationError(
-            "Customer name is required for registration"
-        )
+    if not isinstance(customer_name, str) or not customer_name.strip():
+        raise SocialAccountCreationError("Customer name is required for registration")
 
     name = customer_name.strip()
 
     if len(name) > 100:
-        raise SocialAccountCreationError(
-            "Customer name is too long"
-        )
+        raise SocialAccountCreationError("Customer name is too long")
 
     email = claims.email.strip()
 
     if len(email) > 255:
-        raise SocialAccountCreationError(
-            "Customer email is too long"
-        )
+        raise SocialAccountCreationError("Customer email is too long")
 
     # --------------------------------------------------------
     # 3. Prevent automatic linking by email
     # --------------------------------------------------------
 
-    result = db.execute(
-        select(User.id).where(
-            func.lower(User.email) == email.lower()
-        )
-    )
+    result = db.execute(select(User.id).where(func.lower(User.email) == email.lower()))
 
     if result.first() is not None:
         raise SocialAccountConflictError(
-            "An account with this email exists; "
-            "sign in and explicitly link it"
+            "An account with this email exists; sign in and explicitly link it"
         )
 
     # --------------------------------------------------------
@@ -273,29 +242,19 @@ def link_social_identity(
         or reauthenticated_at.tzinfo is None
         or reauthenticated_at.utcoffset() is None
     ):
-        raise SocialAccountLinkError(
-            "Recent reauthentication is required"
-        )
+        raise SocialAccountLinkError("Recent reauthentication is required")
 
     now = datetime.now(UTC)
 
-    if not (
-        now - timedelta(minutes=5)
-        <= reauthenticated_at
-        <= now
-    ):
-        raise SocialAccountLinkError(
-            "Recent reauthentication is required"
-        )
+    if not (now - timedelta(minutes=5) <= reauthenticated_at <= now):
+        raise SocialAccountLinkError("Recent reauthentication is required")
 
     # --------------------------------------------------------
     # 2. Validate the authenticated customer
     # --------------------------------------------------------
 
     if authenticated_user.id is None:
-        raise SocialAccountLinkError(
-            "An authenticated customer is required"
-        )
+        raise SocialAccountLinkError("An authenticated customer is required")
 
     user = _get_active_user(
         db,
@@ -303,9 +262,7 @@ def link_social_identity(
     )
 
     if user.role != UserRole.CUSTOMER:
-        raise SocialAccountLinkError(
-            "Only customer accounts may be linked"
-        )
+        raise SocialAccountLinkError("Only customer accounts may be linked")
 
     # --------------------------------------------------------
     # 3. Check existing social identity
@@ -317,14 +274,8 @@ def link_social_identity(
     )
 
     if existing is not None:
-
-        if (
-            existing.provider != provider
-            or existing.user_id != user.id
-        ):
-            raise SocialAccountConflictError(
-                "Social identity is already linked"
-            )
+        if existing.provider != provider or existing.user_id != user.id:
+            raise SocialAccountConflictError("Social identity is already linked")
 
         return existing
 
